@@ -1,0 +1,13 @@
+.git
+.venv
+venv
+.idea
+__pycache__
+.env
+.env.*
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+*.sqlite3
+*.wav
