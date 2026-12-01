@@ -2,65 +2,126 @@ import socket
 from getpass import getpass
 
 
-HOST = "127.0.0.1"
-PORT = 5038
-USERNAME = "dispatcher"
+class AMIService:
 
-def parse_event(message):
-    event = {}
+    def __init__(self, host, port, username, password):
+        self.host = host
+        self.port = port
+        self.username = username
+        self.password = password
 
-    for line in message.split("\r\n"):
-        if ": " in line:
-            key, value = line.split(": ", 1)
-            event[key] = value
+        self.client = None
+        self.running = False
 
-    return event
+    def connect(self):
+        self.client = socket.create_connection(
+            (self.host, self.port),
+            timeout=10
+        )
 
-
-def connect_ami():
-    password = getpass("AMI password: ")
-
-    with socket.create_connection((HOST, PORT)) as client:
-
-        print("Подключение установлено")
+        self.client.settimeout(1)
+        self.running = True
 
         login = (
             "Action: Login\r\n"
-            f"Username: {USERNAME}\r\n"
-            f"Secret: {password}\r\n"
+            f"Username: {self.username}\r\n"
+            f"Secret: {self.password}\r\n"
             "Events: on\r\n"
             "\r\n"
         )
 
-        client.sendall(login.encode("utf-8"))
+        self.client.sendall(login.encode("utf-8"))
 
-        while True:
-            buffer = b""
+    @staticmethod
+    def parse_event(message):
+        event = {}
 
-            while True:
-                data = client.recv(4096)
+        for line in message.split("\r\n"):
+            if ": " in line:
+                key, value = line.split(": ", 1)
+                event[key] = value
 
-                if not data:
-                    break
+        return event
 
-                buffer += data
+    def listen(self):
+        buffer = b""
 
-                while b"\r\n\r\n" in buffer:
-                    message, buffer = buffer.split(
-                        b"\r\n\r\n", 1
+        while self.running:
+
+            try:
+                data = self.client.recv(4096)
+
+            except socket.timeout:
+                continue
+
+            if not data:
+                break
+
+            buffer += data
+
+            while b"\r\n\r\n" in buffer:
+                message, buffer = buffer.split(
+                    b"\r\n\r\n", 1
+                )
+
+                event = self.parse_event(
+                    message.decode(
+                        "utf-8", errors="replace"
+                    )
+                )
+
+                if event.get("Response") == "Error":
+                    raise ConnectionError(
+                        event.get("Message")
                     )
 
-                    event = parse_event(
-                        message.decode("utf-8", errors="replace")
-                    )
+                yield event
 
-                    if event.get("Event") == "Newchannel":
-                        phone = event.get("CallerIDNum")
-                        print(f"Новый звонок: {phone}")
+    def disconnect(self):
+        self.running = False
 
-                    elif event.get("Event") == "Hangup":
-                        print("Канал звонка закрыт")
+        if self.client is not None:
+            self.client.close()
+            self.client = None
 
 
 if __name__ == "__main__":
-    connect_ami()
+
+    service = AMIService(
+        host="127.0.0.1",
+        port=5038,
+        username="dispatcher",
+        password=getpass("AMI password: ")
+    )
+
+    try:
+        service.connect()
+
+        for event in service.listen():
+
+            if event.get("Response") == "Success":
+                print("Авторизация успешна")
+
+            elif event.get("Event") == "Newchannel":
+                print(
+                    "Новый канал:",
+                    event.get("CallerIDNum")
+                )
+
+            elif event.get("Event") == "Newstate":
+                print(
+                    "Состояние:",
+                    event.get("ChannelStateDesc")
+                )
+
+            elif event.get("Event") == "Hangup":
+                print("Канал завершён")
+
+    except KeyboardInterrupt:
+        print("Отключение от Asterisk")
+
+    except OSError as error:
+        print(f"Ошибка: {error}")
+
+    finally:
+        service.disconnect()

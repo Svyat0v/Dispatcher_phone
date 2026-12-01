@@ -1,10 +1,5 @@
-from typing import final
-
 from app.database.connection import SessionLocal
 from app.models.call import Call
-from sqlalchemy import true
-from sqlalchemy.orm import session
-from sqlalchemy.sql.dml import ReturningDelete
 
 
 def add_call(phone, call_type, status):
