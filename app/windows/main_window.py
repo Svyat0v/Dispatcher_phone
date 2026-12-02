@@ -5,22 +5,27 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QPushButton,
     QStackedWidget,
-    QLabel
+    QLabel,
+    QInputDialog,
+    QLineEdit
 )
 from app.windows.clients_page import ClientsPage
 from app.windows.calls_page import CallsPage
 from app.windows.orders_page import OrdersPage
 from app.windows.crews_page import CrewsPage
-from app.telephony.ami_simulator import AmiSimulator
-from PySide6.QtCore import QTimer
 from app.windows.incoming_call_dialog import IncomingCallDialog
 from app.services.client_service import get_client_by_phone
 from app.services.call_service import (
     add_call,
-    update_call_status
+    update_call_status,
+    answer_call,
+    finish_call,
+    update_recording_path,
+    get_call_by_asterisk_id
 )
 from app.services.ami_worker import AMIWorker
-from PySide6.QtWidgets import QInputDialog, QLineEdit
+from app.services.recording_worker import RecordingWorker
+from app.telephony.ami_simulator import AmiSimulator
 from app.telephony.call_handler import CallHandler
 
 
@@ -112,6 +117,11 @@ class MainWindow(QMainWindow):
 
         self.active_dialogs = {}
         self.active_call_records = {}
+        self.recording_workers = {}
+
+        self.ssh_host = "192.168.52.127"
+        self.ssh_username = "admin"
+        self.ssh_password = None
 
         self.call_handler.incoming_call.connect(
             self.on_incoming_call
@@ -191,6 +201,18 @@ class MainWindow(QMainWindow):
         if not ok or not password:
             return
 
+        ssh_password, ssh_ok = QInputDialog.getText(
+            self,
+            "Подключение SFTP",
+            "Введите пароль Ubuntu:",
+            QLineEdit.EchoMode.Password
+        )
+
+        if ssh_ok and ssh_password:
+            self.ssh_password = ssh_password
+        else:
+            self.ssh_password = None
+
         self.ami_worker = AMIWorker(
             host="127.0.0.1",
             port=5038,
@@ -212,6 +234,10 @@ class MainWindow(QMainWindow):
 
         self.ami_worker.error_occurred.connect(
             self.on_ami_error
+        )
+
+        self.ami_worker.finished.connect(
+            self.on_ami_thread_finished
         )
 
         self.telephony_status.setText(
@@ -236,8 +262,6 @@ class MainWindow(QMainWindow):
             "Asterisk: отключён"
         )
 
-        self.connect_ami_button.setEnabled(True)
-
     def on_ami_error(self, error):
 
         self.telephony_status.setText(
@@ -250,6 +274,23 @@ class MainWindow(QMainWindow):
 
         self.call_handler.handle_event(event)
 
+        if event.get("Event") == "MixMonitorStop":
+
+            asterisk_id = event.get("Uniqueid")
+
+            if not asterisk_id:
+                return
+
+            call = get_call_by_asterisk_id(
+                asterisk_id
+            )
+
+            if call:
+                self.download_recording(
+                    call.id,
+                    f"{asterisk_id}.wav"
+                )
+
     def on_incoming_call(self, call):
 
         call_id = call["id"]
@@ -258,16 +299,6 @@ class MainWindow(QMainWindow):
         if call_id in self.active_call_records:
             return
 
-        # Сохраняем звонок в БД
-        db_call_id = add_call(
-            phone=phone,
-            call_type="incoming",
-            status="ringing"
-        )
-
-        if db_call_id:
-            self.active_call_records[call_id] = db_call_id
-
         # Поиск клиента
         client = get_client_by_phone(phone)
 
@@ -275,13 +306,24 @@ class MainWindow(QMainWindow):
             client_name = client.full_name
             address = client.address
             client_id = client.id
-
         else:
             client_name = "Неизвестный клиент"
             address = None
             client_id = None
 
-        # Создаём окно звонка
+        # Сохранение звонка
+        db_call_id = add_call(
+            phone=phone,
+            call_type="incoming",
+            status="ringing",
+            client_id=client_id,
+            asterisk_id=call_id
+        )
+
+        if db_call_id:
+            self.active_call_records[call_id] = db_call_id
+
+        # Создание окна звонка
         dialog = IncomingCallDialog(
             phone=phone,
             client_name=client_name,
@@ -303,10 +345,7 @@ class MainWindow(QMainWindow):
         db_call_id = self.active_call_records.get(call_id)
 
         if db_call_id:
-            update_call_status(
-                db_call_id,
-                "answered"
-            )
+            answer_call(db_call_id)
 
         dialog = self.active_dialogs.get(call_id)
 
@@ -324,10 +363,7 @@ class MainWindow(QMainWindow):
         )
 
         if db_call_id:
-            update_call_status(
-                db_call_id,
-                status
-            )
+            finish_call(db_call_id, status)
 
         dialog = self.active_dialogs.pop(
             call_id, None
@@ -340,6 +376,14 @@ class MainWindow(QMainWindow):
         self.calls_page.load_calls()
 
         print(f"Звонок завершён: {status}")
+
+    def on_ami_thread_finished(self):
+
+        self.connect_ami_button.setEnabled(True)
+
+        if self.ami_worker is not None:
+            self.ami_worker.deleteLater()
+            self.ami_worker = None
 
     def handle_ami_event(self, event):
 
@@ -402,3 +446,77 @@ class MainWindow(QMainWindow):
         # Обновляем историю
         self.calls_page.load_calls()
 
+    def closeEvent(self, event):
+
+        if self.recording_workers:
+            self.telephony_status.setText(
+                "Дождитесь загрузки записей"
+            )
+            event.ignore()
+            return
+
+        if self.ami_worker is not None:
+
+            self.ami_worker.stop()
+
+            if not self.ami_worker.wait(12000):
+                event.ignore()
+                return
+
+        event.accept()
+
+    def download_recording(self, call_id, filename):
+
+        if not self.ssh_password:
+            return
+
+        if call_id in self.recording_workers:
+            return
+
+        worker = RecordingWorker(
+            call_id=call_id,
+            filename=filename,
+            host=self.ssh_host,
+            username=self.ssh_username,
+            password=self.ssh_password
+        )
+
+        self.recording_workers[call_id] = worker
+
+        worker.downloaded.connect(
+            self.on_recording_downloaded
+        )
+
+        worker.error_occurred.connect(
+            self.on_recording_error
+        )
+
+        worker.finished.connect(
+            self.on_recording_worker_finished
+        )
+
+        worker.start()
+
+    def on_recording_downloaded(self, call_id, path):
+
+        if not update_recording_path(call_id, path):
+            print("Не удалось сохранить путь к записи")
+            return
+
+        self.calls_page.load_calls()
+
+        print(f"Запись сохранена: {path}")
+
+    def on_recording_error(self, error):
+
+        print(f"Ошибка записи: {error}")
+
+    def on_recording_worker_finished(self):
+
+        worker = self.sender()
+
+        self.recording_workers.pop(
+            worker.call_id, None
+        )
+
+        worker.deleteLater()

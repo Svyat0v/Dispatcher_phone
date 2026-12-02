@@ -1,0 +1,30 @@
+# Python
+__pycache__/
+*.pyc
+
+# Virtual environment
+venv/
+.venv/
+
+# IDE
+.idea/
+.vscode/
+
+# Database
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+
+# Passwords
+.env
+.env.*
+
+# Recordings
+*.wav
+
+# Logs
+*.log
+
+recordings/
+*.part
