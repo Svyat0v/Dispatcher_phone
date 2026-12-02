@@ -54,20 +54,31 @@ def migrate_orders():
         for column in inspector.get_columns("orders")
     }
 
-    if "call_id" not in columns:
+    new_columns = {
+        "crew_id": "INTEGER REFERENCES crews(id)",
+        "call_id": "INTEGER REFERENCES calls(id)",
+    }
 
-        with engine.begin() as connection:
+    with engine.begin() as connection:
+        for name, column_type in new_columns.items():
+            if name not in columns:
+                connection.execute(text(
+                    f"ALTER TABLE orders ADD COLUMN {name} {column_type}"
+                ))
+                print(f"Добавлено поле orders.{name}")
 
-            connection.execute(
-                text(
-                    "ALTER TABLE orders "
-                    "ADD COLUMN call_id "
-                    "INTEGER REFERENCES calls(id)"
-                )
-            )
+def migrate_order_history():
+    from app.models.order import Order
+    from app.models.order_history import OrderHistory
 
-        print("Добавлено поле orders.call_id")
+    if not inspect(engine).has_table("orders"):
+        raise RuntimeError("Сначала создайте таблицу orders")
+
+    OrderHistory.__table__.create(bind=engine, checkfirst=True)
+    print("Таблица истории заявок готова")
+
 
 if __name__ == "__main__":
     migrate_calls()
     migrate_orders()
+    migrate_order_history()

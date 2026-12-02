@@ -1,6 +1,8 @@
 from app.database.connection import SessionLocal
 from app.models.order import Order
 from app.models.crew import Crew
+from app.models.call import Call
+from app.services.order_history_service import add_order_history
 
 
 def add_order(
@@ -16,6 +18,10 @@ def add_order(
 
     try:
 
+        if call_id is not None and session.get(Call, call_id) is None:
+            print("Связанный звонок не найден!")
+            return None
+
         order = Order(
             client_name=client_name,
             phone=phone,
@@ -27,6 +33,8 @@ def add_order(
         )
 
         session.add(order)
+        session.flush()
+        add_order_history(session, order.id, "Создание заявки", new_value=order.status)
         session.commit()
 
         return order.id
@@ -99,6 +107,10 @@ def update_order_status(order_id, new_status):
                 )
                 return False
 
+        if order.status == new_status:
+            return True
+
+        add_order_history(session, order.id, "Изменение статуса", order.status, new_status)
         order.status = new_status
 
         session.commit()
@@ -139,6 +151,14 @@ def assign_crew(order_id, crew_id):
             print("Бригада уже выполняет другую заявку!")
             return False
 
+        if order.crew_id == crew.id:
+            return True
+
+        old_crew = session.get(Crew, order.crew_id) if order.crew_id is not None else None
+        old_name = old_crew.name if old_crew else (
+            f"ID {order.crew_id}" if order.crew_id is not None else None
+        )
+        add_order_history(session, order.id, "Назначение бригады", old_name, crew.name)
         order.crew_id = crew.id
 
         session.commit()
@@ -209,11 +229,19 @@ def update_order(
         if order is None:
             return False
 
-        order.client_name = client_name
-        order.phone = phone
-        order.address = address
-        order.description = description
-        order.priority = priority
+        changes = [
+            ("client_name", "Изменение заявителя", client_name),
+            ("phone", "Изменение телефона", phone),
+            ("address", "Изменение адреса", address),
+            ("description", "Изменение описания", description),
+            ("priority", "Изменение приоритета", priority),
+        ]
+
+        for field, action, new_value in changes:
+            old_value = getattr(order, field)
+            if old_value != new_value:
+                add_order_history(session, order.id, action, old_value, new_value)
+                setattr(order, field, new_value)
 
         session.commit()
 

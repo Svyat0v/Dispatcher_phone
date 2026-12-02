@@ -5,6 +5,7 @@ from app.models.client import Client
 from app.models.call import Call
 from app.models.order import Order
 from app.models.crew import Crew
+from app.models.order_history import OrderHistory
 
 
 

@@ -8,14 +8,15 @@ from PySide6.QtWidgets import (
     QMessageBox
 )
 
-from app.services.crew_service import add_crew
+from app.services.crew_service import add_crew, get_crew_by_id, update_crew
 
 
 class CrewDialog(QDialog):
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, crew_id=None):
         super().__init__(parent)
 
+        self.crew_id = crew_id
         self.setWindowTitle("Добавление бригады")
         self.resize(400, 250)
 
@@ -37,6 +38,21 @@ class CrewDialog(QDialog):
 
         self.save_button.clicked.connect(self.save_crew)
 
+        if self.crew_id is not None:
+            self.setWindowTitle("Редактирование бригады")
+            self.load_crew()
+
+    def load_crew(self):
+        crew = get_crew_by_id(self.crew_id)
+        if crew is None:
+            self.save_button.setEnabled(False)
+            QMessageBox.warning(self, "Ошибка", "Бригада не найдена!")
+            return
+
+        self.name_input.setText(crew.name)
+        self.leader_input.setText(crew.leader)
+        self.phone_input.setText(crew.phone or "")
+
     def save_crew(self):
         name = self.name_input.text().strip()
         leader = self.leader_input.text().strip()
@@ -50,17 +66,16 @@ class CrewDialog(QDialog):
             )
             return
 
-        crew_id = add_crew(
-            name=name,
-            leader=leader,
-            phone=phone or None
-        )
+        if self.crew_id is None:
+            success = add_crew(name, leader, phone or None) is not None
+        else:
+            success = update_crew(self.crew_id, name, leader, phone or None)
 
-        if crew_id is None:
+        if not success:
             QMessageBox.warning(
                 self,
                 "Ошибка",
-                "Не удалось создать бригаду. Проверьте название."
+                "Не удалось сохранить бригаду. Проверьте название: оно должно быть уникальным."
             )
             return
 

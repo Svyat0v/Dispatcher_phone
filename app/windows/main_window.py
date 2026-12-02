@@ -13,11 +13,11 @@ from app.windows.clients_page import ClientsPage
 from app.windows.calls_page import CallsPage
 from app.windows.orders_page import OrdersPage
 from app.windows.crews_page import CrewsPage
+from app.windows.reports_page import ReportsPage
 from app.windows.incoming_call_dialog import IncomingCallDialog
 from app.services.client_service import get_client_by_phone
 from app.services.call_service import (
     add_call,
-    update_call_status,
     answer_call,
     finish_call,
     update_recording_path,
@@ -68,11 +68,7 @@ class MainWindow(QMainWindow):
         self.orders_page = OrdersPage()
         self.crews_page = CrewsPage()
 
-        self.reports_page = QWidget()
-        reports_layout = QVBoxLayout(self.reports_page)
-        reports_layout.addWidget(
-            QLabel("Раздел отчётов находится в разработке")
-        )
+        self.reports_page = ReportsPage()
 
         self.pages.addWidget(self.clients_page)  # 0
         self.pages.addWidget(self.calls_page)    # 1
@@ -182,9 +178,13 @@ class MainWindow(QMainWindow):
 
         elif isinstance(page, OrdersPage):
             page.load_orders()
+            page.load_crews_combo()
 
         elif isinstance(page, CrewsPage):
             page.load_crews()
+
+        elif isinstance(page, ReportsPage):
+            page.load_report()
 
     def start_ami(self):
 
@@ -322,6 +322,8 @@ class MainWindow(QMainWindow):
 
         if db_call_id:
             self.active_call_records[call_id] = db_call_id
+        else:
+            self.telephony_status.setText("Не удалось сохранить звонок в БД")
 
         # Создание окна звонка
         dialog = IncomingCallDialog(
@@ -329,7 +331,8 @@ class MainWindow(QMainWindow):
             client_name=client_name,
             address=address,
             client_id=client_id,
-            call_id=db_call_id,
+            call_id=db_call_id or None,
+            real_call=True,
             parent=self,
         )
 
@@ -371,8 +374,10 @@ class MainWindow(QMainWindow):
         )
 
         if dialog:
-            dialog.close()
-            dialog.deleteLater()
+            if dialog.isVisible():
+                dialog.mark_finished()
+            else:
+                dialog.deleteLater()
 
         self.calls_page.load_calls()
 
@@ -417,7 +422,8 @@ class MainWindow(QMainWindow):
         call_id = add_call(
             phone=phone,
             call_type="incoming",
-            status="ringing"
+            status="ringing",
+            client_id=client_id
         )
 
         if not call_id:
@@ -438,11 +444,12 @@ class MainWindow(QMainWindow):
 
         # Обрабатываем результат
         if result == 1:
-            update_call_status(call_id, "answered")
+            answer_call(call_id)
+            finish_call(call_id, "answered")
             print("Звонок принят")
 
         else:
-            update_call_status(call_id, "missed")
+            finish_call(call_id, "rejected" if result == 2 else "missed")
             print("Звонок пропущен")
 
         # Обновляем историю

@@ -9,7 +9,9 @@ from PySide6.QtWidgets import (
     QHeaderView,
     QAbstractItemView,
     QMessageBox,
-    QDialog
+    QDialog,
+    QLineEdit,
+    QLabel
 )
 from pathlib import Path
 from app.services.order_service import (
@@ -19,6 +21,7 @@ from app.services.order_service import (
 )
 from app.services.crew_service import get_all_crews
 from app.windows.order_dialog import OrderDialog
+from app.windows.order_history_dialog import OrderHistoryDialog
 from app.services.call_service import get_call_by_id
 from app.windows.recording_dialog import RecordingDialog
 
@@ -59,6 +62,7 @@ class OrdersPage(QWidget):
         )
 
         self.edit_button = QPushButton("Редактировать заявку")
+        self.history_button = QPushButton("История заявки")
 
         crew_layout = QHBoxLayout()
         crew_layout.addWidget(self.crew_combo)
@@ -67,6 +71,34 @@ class OrdersPage(QWidget):
         status_layout = QHBoxLayout()
         status_layout.addWidget(self.status_combo)
         status_layout.addWidget(self.change_status_button)
+
+        # Поиск и фильтрация (отдельно от изменения статуса)
+        self.search_input = QLineEdit()
+        self.search_input.setPlaceholderText(
+            "Поиск: ID, ФИО, телефон, адрес, описание"
+        )
+        self.status_filter = QComboBox()
+        self.status_filter.addItem("Все статусы", None)
+        for status in ("Новая", "В работе", "Выполнена", "Отменена"):
+            self.status_filter.addItem(status, status)
+
+        self.priority_filter = QComboBox()
+        self.priority_filter.addItem("Все приоритеты", None)
+        for priority in ("Обычная", "Срочная", "Аварийная"):
+            self.priority_filter.addItem(priority, priority)
+
+        self.crew_filter = QComboBox()
+        self.crew_filter.addItem("Все бригады", None)
+        self.crew_filter.addItem("Не назначена", 0)
+        self.reset_filters_button = QPushButton("Сбросить")
+        self.count_label = QLabel()
+
+        filter_layout = QHBoxLayout()
+        filter_layout.addWidget(self.search_input, 3)
+        filter_layout.addWidget(self.status_filter)
+        filter_layout.addWidget(self.priority_filter)
+        filter_layout.addWidget(self.crew_filter)
+        filter_layout.addWidget(self.reset_filters_button)
 
         # Создание таблицы заявок
         self.table = QTableWidget()
@@ -109,8 +141,11 @@ class OrdersPage(QWidget):
         # Расположение элементов
         layout.addWidget(self.add_button)
         layout.addWidget(self.edit_button)
+        layout.addWidget(self.history_button)
         layout.addLayout(status_layout)
         layout.addLayout(crew_layout)
+        layout.addLayout(filter_layout)
+        layout.addWidget(self.count_label)
         layout.addWidget(self.table)
         layout.addWidget(self.play_recording_button)
 
@@ -134,6 +169,14 @@ class OrdersPage(QWidget):
         self.edit_button.clicked.connect(
             self.edit_order
         )
+
+        self.history_button.clicked.connect(self.open_order_history)
+
+        self.search_input.textChanged.connect(self.load_orders)
+        self.status_filter.currentIndexChanged.connect(self.load_orders)
+        self.priority_filter.currentIndexChanged.connect(self.load_orders)
+        self.crew_filter.currentIndexChanged.connect(self.load_orders)
+        self.reset_filters_button.clicked.connect(self.reset_filters)
 
         # Загружаем заявки при открытии
         self.load_orders()
@@ -192,9 +235,55 @@ class OrdersPage(QWidget):
             for crew in crews
         }
 
-        self.table.setRowCount(len(orders))
+        # Обновляем варианты бригад, сохраняя выбранный фильтр.
+        selected_crew = self.crew_filter.currentData()
+        previous_block = self.crew_filter.blockSignals(True)
+        try:
+            self.crew_filter.clear()
+            self.crew_filter.addItem("Все бригады", None)
+            self.crew_filter.addItem("Не назначена", 0)
+            for crew in crews:
+                self.crew_filter.addItem(crew.name, crew.id)
+            index = self.crew_filter.findData(selected_crew)
+            self.crew_filter.setCurrentIndex(max(0, index))
+        finally:
+            self.crew_filter.blockSignals(previous_block)
 
-        for row, order in enumerate(orders):
+        search = self.search_input.text().strip().casefold()
+        status = self.status_filter.currentData()
+        priority = self.priority_filter.currentData()
+        crew_id = self.crew_filter.currentData()
+        filtered_orders = []
+
+        for order in orders:
+            if status is not None and order.status != status:
+                continue
+            if priority is not None and order.priority != priority:
+                continue
+            if crew_id == 0 and order.crew_id is not None:
+                continue
+            if crew_id not in (None, 0) and order.crew_id != crew_id:
+                continue
+
+            fields = (
+                order.id, order.client_name, order.phone,
+                order.address, order.description
+            )
+            if search and not any(
+                search in str(value or "").casefold() for value in fields
+            ):
+                continue
+            filtered_orders.append(order)
+
+        # Сбрасываем выделение, чтобы случайно не изменить другую заявку.
+        self.table.clearSelection()
+        self.table.setCurrentCell(-1, -1)
+        self.table.setRowCount(len(filtered_orders))
+        self.count_label.setText(
+            f"Показано: {len(filtered_orders)} из {len(orders)}"
+        )
+
+        for row, order in enumerate(filtered_orders):
 
             values = [
                 str(order.id),
@@ -217,8 +306,25 @@ class OrdersPage(QWidget):
                     QTableWidgetItem(value)
                 )
 
+    def reset_filters(self):
+        widgets = (
+            self.search_input, self.status_filter,
+            self.priority_filter, self.crew_filter
+        )
+        previous = [widget.blockSignals(True) for widget in widgets]
+        try:
+            self.search_input.clear()
+            self.status_filter.setCurrentIndex(0)
+            self.priority_filter.setCurrentIndex(0)
+            self.crew_filter.setCurrentIndex(0)
+        finally:
+            for widget, state in zip(widgets, previous):
+                widget.blockSignals(state)
+        self.load_orders()
+
     def load_crews_combo(self):
 
+        selected_id = self.crew_combo.currentData()
         self.crew_combo.clear()
 
         crews = get_all_crews()
@@ -228,6 +334,10 @@ class OrdersPage(QWidget):
                 crew.name,
                 crew.id
             )
+
+        index = self.crew_combo.findData(selected_id)
+        if index >= 0:
+            self.crew_combo.setCurrentIndex(index)
 
     def assign_selected_crew(self):
 
@@ -356,3 +466,13 @@ class OrdersPage(QWidget):
 
             self.load_orders()
 
+    def open_order_history(self):
+        row = self.table.currentRow()
+
+        if row == -1:
+            QMessageBox.warning(self, "Ошибка", "Выберите заявку!")
+            return
+
+        order_id = int(self.table.item(row, 0).text())
+        dialog = OrderHistoryDialog(order_id=order_id, parent=self)
+        dialog.exec()

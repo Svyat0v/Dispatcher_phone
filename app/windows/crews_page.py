@@ -6,11 +6,14 @@ from PySide6.QtWidgets import (
     QTableWidget,
     QTableWidgetItem,
     QHeaderView,
-    QDialog
+    QDialog,
+    QAbstractItemView,
+    QMessageBox
 )
 
-from app.services.crew_service import get_all_crews
+from app.services.crew_service import get_all_crews, delete_crew
 from app.windows.crew_dialog import CrewDialog
+from app.windows.crew_orders_dialog import CrewOrdersDialog
 from app.services.order_service import get_active_orders_by_crew
 
 
@@ -25,6 +28,15 @@ class CrewsPage(QWidget):
 
         self.add_button = QPushButton("Добавить бригаду")
         self.add_button.clicked.connect(self.open_crew_dialog)
+
+        self.edit_button = QPushButton("Редактировать бригаду")
+        self.edit_button.clicked.connect(self.edit_selected_crew)
+
+        self.delete_button = QPushButton("Удалить бригаду")
+        self.delete_button.clicked.connect(self.delete_selected_crew)
+
+        self.orders_button = QPushButton("Заявки бригады")
+        self.orders_button.clicked.connect(self.open_crew_orders)
 
         self.table = QTableWidget()
 
@@ -42,8 +54,16 @@ class CrewsPage(QWidget):
             QHeaderView.ResizeMode.Stretch
         )
 
+        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+
+        self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+
         layout.addWidget(title)
         layout.addWidget(self.add_button)
+        layout.addWidget(self.edit_button)
+        layout.addWidget(self.delete_button)
+        layout.addWidget(self.orders_button)
         layout.addWidget(self.table)
 
         self.load_crews()
@@ -79,7 +99,58 @@ class CrewsPage(QWidget):
                 )
 
     def open_crew_dialog(self):
-        dialog = CrewDialog()
+        dialog = CrewDialog(self)
 
-        if dialog.exec_() == QDialog.DialogCode.Accepted:
+        if dialog.exec() == QDialog.DialogCode.Accepted:
             self.load_crews()
+
+    def edit_selected_crew(self):
+        row = self.table.currentRow()
+        item = self.table.item(row, 0) if row >= 0 else None
+        if item is None or not self.table.selectedItems():
+            QMessageBox.warning(self, "Ошибка", "Выберите бригаду!")
+            return
+
+        crew_id = int(item.text())
+        dialog = CrewDialog(parent=self, crew_id=crew_id)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            self.load_crews()
+
+
+    def delete_selected_crew(self):
+        row = self.table.currentRow()
+        item = self.table.item(row, 0) if row >= 0 else None
+        if item is None or not self.table.selectedItems():
+            QMessageBox.warning(self, "Ошибка", "Выберите бригаду!")
+            return
+
+        crew_id = int(item.text())
+        name = self.table.item(row, 1).text()
+        answer = QMessageBox.question(
+            self,
+            "Подтверждение удаления",
+            f"Удалить бригаду «{name}»?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No
+        )
+        if answer != QMessageBox.StandardButton.Yes:
+            return
+
+        success, message = delete_crew(crew_id)
+        if success:
+            self.load_crews()
+            QMessageBox.information(self, "Успешно", message)
+        else:
+            QMessageBox.warning(self, "Удаление невозможно", message)
+
+
+    def open_crew_orders(self):
+        row = self.table.currentRow()
+        item = self.table.item(row, 0) if row >= 0 else None
+        if item is None or not self.table.selectedItems():
+            QMessageBox.warning(self, "Ошибка", "Выберите бригаду!")
+            return
+
+        dialog = CrewOrdersDialog(int(item.text()), parent=self)
+        dialog.exec()
+        self.load_crews()
