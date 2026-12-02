@@ -11,6 +11,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QDialog
 )
+from pathlib import Path
 from app.services.order_service import (
     get_all_orders,
     update_order_status,
@@ -18,6 +19,8 @@ from app.services.order_service import (
 )
 from app.services.crew_service import get_all_crews
 from app.windows.order_dialog import OrderDialog
+from app.services.call_service import get_call_by_id
+from app.windows.recording_dialog import RecordingDialog
 
 
 class OrdersPage(QWidget):
@@ -51,6 +54,12 @@ class OrdersPage(QWidget):
             "Назначить бригаду"
         )
 
+        self.play_recording_button = QPushButton(
+            "Прослушать звонок"
+        )
+
+        self.edit_button = QPushButton("Редактировать заявку")
+
         crew_layout = QHBoxLayout()
         crew_layout.addWidget(self.crew_combo)
         crew_layout.addWidget(self.assign_crew_button)
@@ -62,7 +71,7 @@ class OrdersPage(QWidget):
         # Создание таблицы заявок
         self.table = QTableWidget()
 
-        self.table.setColumnCount(9)
+        self.table.setColumnCount(10)
 
         self.table.setHorizontalHeaderLabels([
             "ID",
@@ -73,7 +82,8 @@ class OrdersPage(QWidget):
             "Описание",
             "Приоритет",
             "Статус",
-            "Бригада"
+            "Бригада",
+            "ID звонка"
         ])
 
         # Растягиваем столбцы
@@ -91,11 +101,18 @@ class OrdersPage(QWidget):
             QAbstractItemView.SelectionMode.SingleSelection
         )
 
+        # Запрещаем ручное редактирование таблицы
+        self.table.setEditTriggers(
+            QAbstractItemView.EditTrigger.NoEditTriggers
+        )
+
         # Расположение элементов
         layout.addWidget(self.add_button)
+        layout.addWidget(self.edit_button)
         layout.addLayout(status_layout)
         layout.addLayout(crew_layout)
         layout.addWidget(self.table)
+        layout.addWidget(self.play_recording_button)
 
         # Подключение кнопок
         self.add_button.clicked.connect(
@@ -108,6 +125,14 @@ class OrdersPage(QWidget):
 
         self.assign_crew_button.clicked.connect(
             self.assign_selected_crew
+        )
+
+        self.play_recording_button.clicked.connect(
+            self.play_call_recording
+        )
+
+        self.edit_button.clicked.connect(
+            self.edit_order
         )
 
         # Загружаем заявки при открытии
@@ -181,6 +206,7 @@ class OrdersPage(QWidget):
                 order.priority,
                 order.status,
                 crew_names.get(order.crew_id, "Не назначена"),
+                str(order.call_id) if order.call_id is not None else "—"
             ]
 
             for column, value in enumerate(values):
@@ -211,7 +237,7 @@ class OrdersPage(QWidget):
             QMessageBox.warning(
                 self,
                 "Ошибка",
-                "Сначало выберите заявку"
+                "Сначала выберите заявку"
             )
             return
 
@@ -257,3 +283,76 @@ class OrdersPage(QWidget):
 
         if dialog.exec() == QDialog.DialogCode.Accepted:
             self.load_orders()
+
+    def play_call_recording(self):
+
+        row = self.table.currentRow()
+
+        if row == -1:
+            QMessageBox.warning(
+                self,
+                "Ошибка",
+                "Выберите заявку!"
+            )
+            return
+
+        call_id = self.table.item(row, 9).text()
+
+        if call_id == "—":
+            QMessageBox.information(
+                self,
+                "Информация",
+                "Заявка создана без звонка."
+            )
+            return
+
+        call = get_call_by_id(int(call_id))
+
+        if not call or not call.recording_path:
+            QMessageBox.warning(
+                self,
+                "Ошибка",
+                "Запись разговора отсутствует!"
+            )
+            return
+
+        if not Path(call.recording_path).is_file():
+            QMessageBox.warning(
+                self,
+                "Ошибка",
+                "Аудиофайл не найден!"
+            )
+            return
+
+        dialog = RecordingDialog(
+            call.recording_path,
+            parent=self
+        )
+
+        dialog.exec()
+
+    def edit_order(self):
+
+        row = self.table.currentRow()
+
+        if row == -1:
+            QMessageBox.warning(
+                self,
+                "Ошибка",
+                "Выберите заявку!"
+            )
+            return
+
+        order_id = int(
+            self.table.item(row, 0).text()
+        )
+
+        dialog = OrderDialog(
+            parent=self,
+            order_id=order_id
+        )
+
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+
+            self.load_orders()
+

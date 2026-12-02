@@ -329,7 +329,8 @@ class MainWindow(QMainWindow):
             client_name=client_name,
             address=address,
             client_id=client_id,
-            parent=self
+            call_id=db_call_id,
+            parent=self,
         )
 
         self.active_dialogs[call_id] = dialog
@@ -429,6 +430,7 @@ class MainWindow(QMainWindow):
             client_name=client_name,
             address=address,
             client_id=client_id,
+            call_id=call_id,
             parent=self
         )
 

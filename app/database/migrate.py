@@ -42,6 +42,32 @@ def migrate_calls():
 
     print("Миграция завершена")
 
+def migrate_orders():
+
+    inspector = inspect(engine)
+
+    if not inspector.has_table("orders"):
+        return
+
+    columns = {
+        column["name"]
+        for column in inspector.get_columns("orders")
+    }
+
+    if "call_id" not in columns:
+
+        with engine.begin() as connection:
+
+            connection.execute(
+                text(
+                    "ALTER TABLE orders "
+                    "ADD COLUMN call_id "
+                    "INTEGER REFERENCES calls(id)"
+                )
+            )
+
+        print("Добавлено поле orders.call_id")
 
 if __name__ == "__main__":
     migrate_calls()
+    migrate_orders()

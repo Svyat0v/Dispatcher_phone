@@ -19,15 +19,16 @@ class IncomingCallDialog(QDialog):
         client_name,
         address=None,
         client_id=None,
-        parent=None
+        parent=None,
+        call_id=None,
     ):
         super().__init__(parent)
 
         self.phone = phone
         self.client_name = client_name
         self.address = address
-
         self.client_id = client_id
+        self.call_id = call_id
 
         self.setWindowTitle("Входящий звонок")
         self.resize(400, 220)
@@ -96,7 +97,6 @@ class IncomingCallDialog(QDialog):
 
     def create_order(self):
 
-        # Не записываем фиктивное имя неизвестного клиента
         if self.client_id is not None:
             name = self.client_name
         else:
@@ -107,6 +107,7 @@ class IncomingCallDialog(QDialog):
             initial_name=name,
             initial_phone=self.phone,
             initial_address=self.address or "",
+            call_id=self.call_id
         )
 
         dialog.exec()

@@ -35,3 +35,9 @@ class Order(Base):
         ForeignKey("crews.id"),
         nullable=True
     )
+
+    call_id = Column(
+        Integer,
+        ForeignKey("calls.id"),
+        nullable=True
+    )

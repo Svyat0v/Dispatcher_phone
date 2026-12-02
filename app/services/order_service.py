@@ -3,18 +3,27 @@ from app.models.order import Order
 from app.models.crew import Crew
 
 
-def add_order(client_name, phone, address, description, priority):
+def add_order(
+    client_name,
+    phone,
+    address,
+    description,
+    priority,
+    call_id=None
+):
 
     session = SessionLocal()
 
     try:
+
         order = Order(
             client_name=client_name,
             phone=phone,
             address=address,
             description=description,
             priority=priority,
-            status="Новая"
+            status="Новая",
+            call_id=call_id
         )
 
         session.add(order)
@@ -23,8 +32,10 @@ def add_order(client_name, phone, address, description, priority):
         return order.id
 
     except Exception as error:
+
         session.rollback()
         print(f"Ошибка создания заявки: {error}")
+
         return None
 
     finally:
@@ -166,3 +177,55 @@ def is_crew_available(crew_id):
         return False
 
     return True
+
+def get_order_by_id(order_id):
+
+    session = SessionLocal()
+
+    try:
+        return session.query(Order).filter(
+            Order.id == order_id
+        ).first()
+
+    finally:
+        session.close()
+
+def update_order(
+    order_id,
+    client_name,
+    phone,
+    address,
+    description,
+    priority
+):
+
+    session = SessionLocal()
+
+    try:
+        order = session.query(Order).filter(
+            Order.id == order_id
+        ).first()
+
+        if order is None:
+            return False
+
+        order.client_name = client_name
+        order.phone = phone
+        order.address = address
+        order.description = description
+        order.priority = priority
+
+        session.commit()
+
+        return True
+
+    except Exception as error:
+
+        session.rollback()
+        print(f"Ошибка редактирования заявки: {error}")
+
+        return False
+
+    finally:
+        session.close()
+

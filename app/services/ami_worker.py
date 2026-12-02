@@ -52,15 +52,3 @@ class AMIWorker(QThread):
     def stop(self):
         self.running = False
         self.service.running = False
-
-    def closeEvent(self, event):
-
-        if self.ami_worker and self.ami_worker.isRunning():
-
-            self.ami_worker.stop()
-
-            if not self.ami_worker.wait(12000):
-                event.ignore()
-                return
-
-        event.accept()

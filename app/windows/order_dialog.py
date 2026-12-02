@@ -9,7 +9,11 @@ from PySide6.QtWidgets import (
     QMessageBox
 )
 
-from app.services.order_service import add_order
+from app.services.order_service import (
+    add_order,
+    get_order_by_id,
+    update_order,
+)
 
 
 class OrderDialog(QDialog):
@@ -20,8 +24,13 @@ class OrderDialog(QDialog):
             initial_name="",
             initial_phone="",
             initial_address="",
+            call_id=None,
+            order_id=None
     ):
         super().__init__(parent)
+
+        self.call_id = call_id
+        self.order_id = order_id
 
         self.setWindowTitle("Новая заявка")
         self.resize(500, 450)
@@ -59,12 +68,18 @@ class OrderDialog(QDialog):
 
         self.save_button.clicked.connect(self.save_order)
 
+        if self.order_id is not None:
+
+            self.setWindowTitle("Редактирование заявки")
+            self.save_button.setText("Сохранить изменения")
+
+            self.load_order()
+
     def save_order(self):
 
         name = self.name_input.text().strip()
         phone = self.phone_input.text().strip()
         address = self.address_input.text().strip()
-
         description = self.description_input.toPlainText().strip()
         priority = self.priority_input.currentText()
 
@@ -76,15 +91,30 @@ class OrderDialog(QDialog):
             )
             return
 
-        order_id = add_order(
-            client_name=name,
-            phone=phone,
-            address=address,
-            description=description,
-            priority=priority
-        )
+        if self.order_id is None:
 
-        if order_id is None:
+            result = add_order(
+                client_name=name,
+                phone=phone,
+                address=address,
+                description=description,
+                priority=priority,
+                call_id=self.call_id
+            )
+
+        else:
+
+            result = update_order(
+                order_id=self.order_id,
+                client_name=name,
+                phone=phone,
+                address=address,
+                description=description,
+                priority=priority
+            )
+
+        if not result:
+
             QMessageBox.warning(
                 self,
                 "Ошибка",
@@ -94,8 +124,28 @@ class OrderDialog(QDialog):
 
         QMessageBox.information(
             self,
-            "Заявка создана",
-            f"Успешно создана заявка № {order_id}"
+            "Успешно",
+            "Заявка сохранена!"
         )
 
         self.accept()
+
+    def load_order(self):
+
+        order = get_order_by_id(self.order_id)
+
+        if order is None:
+            self.save_button.setEnabled(False)
+            return
+
+        self.name_input.setText(order.client_name)
+        self.phone_input.setText(order.phone)
+        self.address_input.setText(order.address)
+
+        self.description_input.setPlainText(
+            order.description
+        )
+
+        self.priority_input.setCurrentText(
+            order.priority
+        )
