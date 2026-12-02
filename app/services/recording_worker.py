@@ -1,3 +1,7 @@
+import logging
+
+logger = logging.getLogger(__name__)
+
 from PySide6.QtCore import QThread, Signal
 
 from app.services.recording_service import RecordingService
@@ -14,7 +18,8 @@ class RecordingWorker(QThread):
         filename,
         host,
         username,
-        password
+        password,
+        port=22
     ):
         super().__init__()
 
@@ -24,7 +29,8 @@ class RecordingWorker(QThread):
         self.service = RecordingService(
             host=host,
             username=username,
-            password=password
+            password=password,
+            port=port
         )
 
     def run(self):
@@ -46,5 +52,6 @@ class RecordingWorker(QThread):
                 )
 
         except Exception as error:
+            logger.error("Ошибка рабочего потока (%s)", type(error).__name__)
 
             self.error_occurred.emit(str(error))

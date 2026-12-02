@@ -28,3 +28,18 @@ venv/
 
 recordings/
 *.part
+
+# Резервные копии
+backups/
+
+# Локальные настройки
+settings.json
+
+# PyInstaller
+build/
+dist/
+
+# Тестирование
+.pytest_cache/
+
+installer/

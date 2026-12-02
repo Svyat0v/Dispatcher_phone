@@ -1,3 +1,7 @@
+import logging
+
+logger = logging.getLogger(__name__)
+
 from app.database.connection import SessionLocal
 from app.models.call import Call
 from datetime import datetime
@@ -29,7 +33,7 @@ def add_call(
 
     except Exception as error:
         session.rollback()
-        print(f"Ошибка сохранения звонка: {error}")
+        logger.error("Ошибка сохранения звонка (%s)", type(error).__name__)
         return False
 
     finally:
@@ -71,7 +75,7 @@ def update_call_status(call_id, new_status):
 
 	except Exception as error:
 		session.rollback()
-		print(f"Ошибка изменения статуса: {error}")
+		logger.error("Ошибка изменения статуса (%s)", type(error).__name__)
 		return False
 
 	finally:
@@ -117,7 +121,7 @@ def answer_call(call_id):
 
     except Exception as error:
         session.rollback()
-        print(f"Ошибка ответа на звонок: {error}")
+        logger.error("Ошибка ответа на звонок (%s)", type(error).__name__)
         return False
 
     finally:
@@ -156,7 +160,7 @@ def finish_call(call_id, status):
 
     except Exception as error:
         session.rollback()
-        print(f"Ошибка завершения звонка: {error}")
+        logger.error("Ошибка завершения звонка (%s)", type(error).__name__)
         return False
 
     finally:
@@ -183,7 +187,7 @@ def update_recording_path(call_id, recording_path):
 
         session.rollback()
 
-        print(f"Ошибка сохранения записи: {error}")
+        logger.error("Ошибка сохранения записи (%s)", type(error).__name__)
 
         return False
 

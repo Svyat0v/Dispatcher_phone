@@ -1,3 +1,7 @@
+import logging
+
+logger = logging.getLogger(__name__)
+
 from PySide6.QtCore import QDate
 from PySide6.QtWidgets import (
     QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
@@ -77,6 +81,7 @@ class ReportsPage(QWidget):
         try:
             data = get_report(start, end)
         except Exception as error:
+            logger.error("Ошибка формирования отчёта (%s)", type(error).__name__)
             self.calls_label.clear()
             self.orders_label.clear()
             self.table.setRowCount(0)
@@ -153,8 +158,11 @@ class ReportsPage(QWidget):
         try:
             saved = export_report(path, data, start, end)
         except ImportError:
+            logger.error("Не установлена библиотека экспорта Excel")
             QMessageBox.warning(self, "Ошибка", "Установите openpyxl: python -m pip install openpyxl")
         except Exception as error:
+            logger.error("Ошибка экспорта (%s)", type(error).__name__)
             QMessageBox.warning(self, "Ошибка экспорта", str(error))
         else:
+            logger.info("Отчёт экспортирован в Excel")
             QMessageBox.information(self, "Отчёт сохранён", str(saved))

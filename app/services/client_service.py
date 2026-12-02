@@ -1,6 +1,10 @@
+import logging
+
+logger = logging.getLogger(__name__)
+
 from app.database.connection import SessionLocal
 from app.models.client import Client
-from sqlalchemy.orm import session
+from app.models.call import Call
 
 
 def add_client(full_name,
@@ -26,11 +30,10 @@ def add_client(full_name,
 
         return True
 
-        print("Клиент успешно добавлен!")
-
     except Exception as error:
         session.rollback()
-        print(f"Ошибка при добавлении клиента: {error}")
+        logger.error("Ошибка при добавлении клиента (%s)", type(error).__name__)
+        return False
 
     finally:
         session.close()
@@ -111,6 +114,9 @@ def delete_client(client_id):
 
         if client:
 
+            session.query(Call).filter(Call.client_id == client_id).update(
+                {Call.client_id: None}, synchronize_session=False
+            )
             session.delete(client)
             session.commit()
             return True
@@ -118,6 +124,11 @@ def delete_client(client_id):
         else:
             print("Клиент не был удален")
             return False
+
+    except Exception as error:
+        session.rollback()
+        logger.error("Ошибка удаления клиента (%s)", type(error).__name__)
+        return False
 
     finally:
         session.close()
@@ -162,7 +173,7 @@ def update_client(client_id, full_name, phone, address, email):
 
     except Exception as error:
         session.rollback()
-        print(f"Ошибка обновления клиента: {error}")
+        logger.error("Ошибка обновления клиента (%s)", type(error).__name__)
         return False
 
     finally:

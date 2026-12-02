@@ -1,3 +1,7 @@
+import logging
+
+logger = logging.getLogger(__name__)
+
 from PySide6.QtWidgets import (
     QMainWindow,
     QWidget,
@@ -7,8 +11,16 @@ from PySide6.QtWidgets import (
     QStackedWidget,
     QLabel,
     QInputDialog,
-    QLineEdit
+    QLineEdit,
+    QMessageBox,
+    QDialog
 )
+from PySide6.QtCore import QTimer
+from app.services.backup_service import create_backup
+from app.services.logging_service import setup_logging
+from app.services.settings_service import ConnectionSettings, load_settings
+from app.windows.settings_dialog import SettingsDialog
+from app.windows.theme import apply_theme
 from app.windows.clients_page import ClientsPage
 from app.windows.calls_page import CallsPage
 from app.windows.orders_page import OrdersPage
@@ -32,10 +44,13 @@ from app.telephony.call_handler import CallHandler
 class MainWindow(QMainWindow):
 
     def __init__(self):
+        setup_logging()
         super().__init__()
+        logger.info("Главное окно запущено")
 
         self.setWindowTitle("Диспетчерская система МУП")
         self.resize(1200, 750)
+        apply_theme()
 
         # Главное окно
         central_widget = QWidget()
@@ -44,7 +59,21 @@ class MainWindow(QMainWindow):
         main_layout = QHBoxLayout(central_widget)
 
         # Боковое меню
-        sidebar = QVBoxLayout()
+        sidebar_widget = QWidget()
+        sidebar_widget.setObjectName("dispatcherSidebar")
+        sidebar_widget.setFixedWidth(218)
+        sidebar = QVBoxLayout(sidebar_widget)
+        sidebar.setContentsMargins(12, 16, 12, 12)
+        sidebar.setSpacing(7)
+
+        brand = QLabel("Dispatcher Phone")
+        brand.setObjectName("brandTitle")
+        sidebar.addWidget(brand)
+        subtitle = QLabel("Диспетчерская служба МУП")
+        subtitle.setObjectName("brandSubtitle")
+        subtitle.setWordWrap(True)
+        sidebar.addWidget(subtitle)
+        sidebar.addSpacing(12)
 
         self.clients_button = QPushButton("Клиенты")
         self.calls_button = QPushButton("Звонки")
@@ -57,6 +86,14 @@ class MainWindow(QMainWindow):
         sidebar.addWidget(self.orders_button)
         sidebar.addWidget(self.crews_button)
         sidebar.addWidget(self.reports_button)
+
+        self.backup_button = QPushButton("Резервная копия БД")
+        sidebar.addWidget(self.backup_button)
+        self.backup_button.clicked.connect(self.backup_now)
+
+        self.settings_button = QPushButton("Настройки")
+        sidebar.addWidget(self.settings_button)
+        self.settings_button.clicked.connect(self.open_settings)
 
         sidebar.addStretch()
 
@@ -77,8 +114,36 @@ class MainWindow(QMainWindow):
         self.pages.addWidget(self.reports_page)  # 4
 
         # Размещаем меню и страницы
-        main_layout.addLayout(sidebar, 1)
-        main_layout.addWidget(self.pages, 4)
+        main_layout.setContentsMargins(10, 10, 10, 10)
+        main_layout.setSpacing(12)
+        main_layout.addWidget(sidebar_widget)
+        content_layout = QVBoxLayout()
+        self.section_title = QLabel("Клиенты")
+        self.section_title.setObjectName("sectionTitle")
+        content_layout.addWidget(self.section_title)
+        content_layout.addWidget(self.pages, 1)
+        main_layout.addLayout(content_layout, 1)
+
+        self.navigation_buttons = (
+            self.clients_button, self.calls_button, self.orders_button,
+            self.crews_button, self.reports_button
+        )
+        for button in self.navigation_buttons:
+            button.setCheckable(True)
+            button.setAutoExclusive(True)
+        self.clients_button.setChecked(True)
+        self.pages.currentChanged.connect(self.update_navigation)
+
+        # Чередование строк и основные действия на существующих страницах.
+        for page in (self.clients_page, self.calls_page, self.orders_page,
+                     self.crews_page, self.reports_page):
+            page.table.setAlternatingRowColors(True)
+            page.table.verticalHeader().setDefaultSectionSize(34)
+            page.table.verticalHeader().setVisible(False)
+            for name in ("add_button", "refresh_button"):
+                button = getattr(page, name, None)
+                if button is not None:
+                    button.setProperty("primary", True)
 
         # Подключаем кнопки меню
         self.clients_button.clicked.connect(
@@ -108,6 +173,8 @@ class MainWindow(QMainWindow):
 
         # Настройки телефонии
         self.ami_worker = None
+        self.ami_stopping = False
+        self.ami_error = None
 
         self.call_handler = CallHandler()
 
@@ -115,8 +182,14 @@ class MainWindow(QMainWindow):
         self.active_call_records = {}
         self.recording_workers = {}
 
-        self.ssh_host = "192.168.52.127"
-        self.ssh_username = "admin"
+        self.settings_valid = True
+        try:
+            self.connection_settings = load_settings()
+        except (ValueError, OSError) as error:
+            self.connection_settings = ConnectionSettings()
+            self.settings_valid = False
+            logger.warning("Не удалось прочитать настройки (%s)", type(error).__name__)
+            QTimer.singleShot(0, self.warn_settings)
         self.ssh_password = None
 
         self.call_handler.incoming_call.connect(
@@ -135,6 +208,8 @@ class MainWindow(QMainWindow):
             "Asterisk: не подключён"
         )
 
+        self.telephony_status.setObjectName("telephonyStatus")
+        self.telephony_status.setWordWrap(True)
         sidebar.addWidget(self.telephony_status)
 
         self.connect_ami_button = QPushButton(
@@ -144,7 +219,7 @@ class MainWindow(QMainWindow):
         sidebar.addWidget(self.connect_ami_button)
 
         self.connect_ami_button.clicked.connect(
-            self.start_ami
+            self.toggle_ami
         )
 
         # Симулятор для разработки на ноутбуке
@@ -166,6 +241,46 @@ class MainWindow(QMainWindow):
             )
         )
 
+        QTimer.singleShot(0, self.backup_daily)
+
+    def update_navigation(self, index):
+        if 0 <= index < len(self.navigation_buttons):
+            button = self.navigation_buttons[index]
+            button.setChecked(True)
+            self.section_title.setText(button.text())
+
+    def warn_settings(self):
+        QMessageBox.warning(self, "Настройки", "Не удалось прочитать settings.json. Откройте настройки, проверьте параметры и сохраните их перед подключением.")
+
+    def open_settings(self):
+        if self.ami_worker is not None or self.recording_workers:
+            QMessageBox.information(self, "Настройки", "Сначала завершите подключение к Asterisk и загрузку записей. При необходимости перезапустите программу.")
+            return
+        dialog = SettingsDialog(self.connection_settings, parent=self)
+        if dialog.exec() == QDialog.DialogCode.Accepted:
+            self.connection_settings = dialog.settings
+            self.settings_valid = True
+            self.ssh_password = None
+            logger.info("Настройки подключения сохранены")
+
+    def backup_daily(self):
+        try:
+            path = create_backup(daily=True)
+            if path:
+                logger.info("Ежедневная резервная копия создана")
+        except Exception as error:
+            logger.error("Ошибка резервного копирования (%s)", type(error).__name__)
+            QMessageBox.warning(self, "Ошибка резервного копирования", str(error))
+
+    def backup_now(self):
+        try:
+            path = create_backup()
+            logger.info("Ручная резервная копия создана")
+            QMessageBox.information(self, "Резервная копия создана", str(path))
+        except Exception as error:
+            logger.error("Ошибка резервного копирования (%s)", type(error).__name__)
+            QMessageBox.warning(self, "Ошибка резервного копирования", str(error))
+
     def refresh_current_page(self, index):
 
         page = self.pages.widget(index)
@@ -186,9 +301,21 @@ class MainWindow(QMainWindow):
         elif isinstance(page, ReportsPage):
             page.load_report()
 
+    def toggle_ami(self):
+        if self.ami_worker is None:
+            self.start_ami()
+        else:
+            self.ami_stopping = True
+            self.connect_ami_button.setEnabled(False)
+            self.telephony_status.setText("Asterisk: отключение...")
+            self.ami_worker.stop()
+
     def start_ami(self):
 
-        if self.ami_worker and self.ami_worker.isRunning():
+        if self.ami_worker is not None:
+            return
+        if not self.settings_valid:
+            self.warn_settings()
             return
 
         password, ok = QInputDialog.getText(
@@ -213,10 +340,12 @@ class MainWindow(QMainWindow):
         else:
             self.ssh_password = None
 
+        self.ami_stopping = False
+        self.ami_error = None
         self.ami_worker = AMIWorker(
-            host="127.0.0.1",
-            port=5038,
-            username="dispatcher",
+            host=self.connection_settings.ami_host,
+            port=self.connection_settings.ami_port,
+            username=self.connection_settings.ami_username,
             password=password
         )
 
@@ -236,6 +365,10 @@ class MainWindow(QMainWindow):
             self.on_ami_error
         )
 
+        self.ami_worker.retrying.connect(
+            self.on_ami_retrying
+        )
+
         self.ami_worker.finished.connect(
             self.on_ami_thread_finished
         )
@@ -244,31 +377,43 @@ class MainWindow(QMainWindow):
             "Asterisk: подключение..."
         )
 
-        self.connect_ami_button.setEnabled(False)
+        self.connect_ami_button.setText("Отключить Asterisk")
+        self.connect_ami_button.setEnabled(True)
 
         self.ami_worker.start()
 
     def on_ami_connected(self):
 
+        if self.ami_stopping:
+            return
+
         self.telephony_status.setText(
             "Asterisk: подключён"
         )
 
-        print("Подключение к Asterisk успешно")
+        logger.info("Подключение к Asterisk успешно")
 
     def on_ami_disconnected(self):
+        logger.info("Asterisk отключён")
+        if self.active_call_records:
+            logger.warning("Связь потеряна при активных звонках; история может быть неполной")
+            for dialog in self.active_dialogs.values():
+                dialog.setWindowTitle("Связь с Asterisk потеряна")
+        if not self.ami_stopping:
+            self.telephony_status.setText("Asterisk: связь потеряна")
 
-        self.telephony_status.setText(
-            "Asterisk: отключён"
-        )
+    def on_ami_retrying(self, delay):
+        if not self.ami_stopping:
+            self.telephony_status.setText(
+                f"Asterisk: повтор через {delay} сек."
+            )
+            logger.info("Повтор подключения AMI через %s сек.", delay)
 
     def on_ami_error(self, error):
-
-        self.telephony_status.setText(
-            f"Asterisk: ошибка — {error}"
-        )
-
-        print(f"Ошибка AMI: {error}")
+        self.ami_error = error
+        if not self.ami_stopping:
+            self.telephony_status.setText(f"Asterisk: ошибка — {error}")
+        logger.error("Ошибка AMI (подробности в интерфейсе)")
 
     def handle_real_ami_event(self, event):
 
@@ -342,7 +487,7 @@ class MainWindow(QMainWindow):
 
         self.calls_page.load_calls()
 
-        print(f"Входящий звонок: {phone}")
+        logger.info("Входящий звонок")
 
     def on_call_answered(self, call_id):
 
@@ -358,7 +503,7 @@ class MainWindow(QMainWindow):
 
         self.calls_page.load_calls()
 
-        print(f"Звонок принят: {call_id}")
+        logger.info("Звонок принят")
 
     def on_call_finished(self, call_id, status):
 
@@ -381,15 +526,17 @@ class MainWindow(QMainWindow):
 
         self.calls_page.load_calls()
 
-        print(f"Звонок завершён: {status}")
+        logger.info("Звонок завершён: %s", status)
 
     def on_ami_thread_finished(self):
-
-        self.connect_ami_button.setEnabled(True)
-
         if self.ami_worker is not None:
             self.ami_worker.deleteLater()
             self.ami_worker = None
+        if self.ami_stopping or not self.ami_error:
+            self.telephony_status.setText("Asterisk: отключён")
+        self.ami_stopping = False
+        self.connect_ami_button.setText("Подключить Asterisk")
+        self.connect_ami_button.setEnabled(True)
 
     def handle_ami_event(self, event):
 
@@ -401,10 +548,10 @@ class MainWindow(QMainWindow):
         phone = event.get("CallerIDNum", "")
 
         if not phone or phone == "<unknown>":
-            print("Номер звонящего неизвестен")
+            logger.warning("Номер звонящего неизвестен")
             return
 
-        print(f"Входящий звонок: {phone}")
+        logger.info("Входящий звонок")
 
         # Ищем клиента в базе данных
         client = get_client_by_phone(phone)
@@ -427,7 +574,7 @@ class MainWindow(QMainWindow):
         )
 
         if not call_id:
-            print("Не удалось сохранить входящий звонок")
+            logger.error("Не удалось сохранить входящий звонок")
             return
 
         # Показываем окно
@@ -446,11 +593,11 @@ class MainWindow(QMainWindow):
         if result == 1:
             answer_call(call_id)
             finish_call(call_id, "answered")
-            print("Звонок принят")
+            logger.info("Тестовый звонок принят")
 
         else:
             finish_call(call_id, "rejected" if result == 2 else "missed")
-            print("Звонок пропущен")
+            logger.info("Тестовый звонок завершён без ответа")
 
         # Обновляем историю
         self.calls_page.load_calls()
@@ -485,8 +632,9 @@ class MainWindow(QMainWindow):
         worker = RecordingWorker(
             call_id=call_id,
             filename=filename,
-            host=self.ssh_host,
-            username=self.ssh_username,
+            host=self.connection_settings.ssh_host,
+            port=self.connection_settings.ssh_port,
+            username=self.connection_settings.ssh_username,
             password=self.ssh_password
         )
 
@@ -509,16 +657,16 @@ class MainWindow(QMainWindow):
     def on_recording_downloaded(self, call_id, path):
 
         if not update_recording_path(call_id, path):
-            print("Не удалось сохранить путь к записи")
+            logger.error("Не удалось сохранить путь к записи")
             return
 
         self.calls_page.load_calls()
 
-        print(f"Запись сохранена: {path}")
+        logger.info("Запись разговора сохранена")
 
     def on_recording_error(self, error):
 
-        print(f"Ошибка записи: {error}")
+        logger.error("Не удалось загрузить запись разговора")
 
     def on_recording_worker_finished(self):
 

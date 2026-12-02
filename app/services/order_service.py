@@ -1,3 +1,7 @@
+import logging
+
+logger = logging.getLogger(__name__)
+
 from app.database.connection import SessionLocal
 from app.models.order import Order
 from app.models.crew import Crew
@@ -42,7 +46,7 @@ def add_order(
     except Exception as error:
 
         session.rollback()
-        print(f"Ошибка создания заявки: {error}")
+        logger.error("Ошибка создания заявки (%s)", type(error).__name__)
 
         return None
 
@@ -118,7 +122,7 @@ def update_order_status(order_id, new_status):
 
     except Exception as error:
         session.rollback()
-        print(f"Ошибка обновления заявки: {error}")
+        logger.error("Ошибка обновления заявки (%s)", type(error).__name__)
         return False
 
     finally:
@@ -166,7 +170,7 @@ def assign_crew(order_id, crew_id):
 
     except Exception as error:
         session.rollback()
-        print(f"Ошибка назначения: {error}")
+        logger.error("Ошибка назначения (%s)", type(error).__name__)
         return False
 
     finally:
@@ -250,7 +254,7 @@ def update_order(
     except Exception as error:
 
         session.rollback()
-        print(f"Ошибка редактирования заявки: {error}")
+        logger.error("Ошибка редактирования заявки (%s)", type(error).__name__)
 
         return False
 

@@ -1,3 +1,7 @@
+import logging
+
+logger = logging.getLogger(__name__)
+
 from pathlib import Path
 
 import paramiko
@@ -12,8 +16,9 @@ REMOTE_DIR = "/var/spool/asterisk/monitor"
 
 class RecordingService:
 
-    def __init__(self, host, username, password):
+    def __init__(self, host, username, password, port=22):
 
+        self.port = port
         self.host = host
         self.username = username
         self.password = password
@@ -48,7 +53,7 @@ class RecordingService:
 
                 ssh.connect(
                     hostname=self.host,
-                    port=22,
+                    port=self.port,
                     username=self.username,
                     password=self.password,
                     timeout=10,
@@ -73,6 +78,6 @@ class RecordingService:
 
             temp_path.unlink(missing_ok=True)
 
-            print(f"Ошибка загрузки записи: {error}")
+            logger.error("Ошибка загрузки записи (%s)", type(error).__name__)
 
             return None

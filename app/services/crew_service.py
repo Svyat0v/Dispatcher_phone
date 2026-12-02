@@ -1,3 +1,7 @@
+import logging
+
+logger = logging.getLogger(__name__)
+
 from app.database.connection import SessionLocal
 from app.models.crew import Crew
 from app.models.order import Order
@@ -22,7 +26,7 @@ def add_crew(name, leader, phone=None):
 
     except Exception as error:
         session.rollback()
-        print(f"Ошибка создания бригады: {error}")
+        logger.error("Ошибка создания бригады (%s)", type(error).__name__)
         return None
 
     finally:
@@ -67,7 +71,7 @@ def update_crew(crew_id, name, leader, phone=None):
 
         except Exception as error:
             session.rollback()
-            print(f"Ошибка редактирования бригады: {error}")
+            logger.error("Ошибка редактирования бригады (%s)", type(error).__name__)
             return False
 
 
@@ -97,7 +101,7 @@ def delete_crew(crew_id):
 
         except Exception as error:
             session.rollback()
-            print(f"Ошибка удаления бригады: {error}")
+            logger.error("Ошибка удаления бригады (%s)", type(error).__name__)
             return False, "Не удалось удалить бригаду."
 
 
