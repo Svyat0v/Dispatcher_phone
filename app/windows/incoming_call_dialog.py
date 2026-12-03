@@ -6,6 +6,7 @@ from PySide6.QtWidgets import (
     QLabel,
     QPushButton
 )
+from PySide6.QtCore import Qt
 from app.windows.client_card_dialog import ClientCardDialog
 from app.windows.order_dialog import OrderDialog
 
@@ -21,6 +22,7 @@ class IncomingCallDialog(QDialog):
         client_id=None,
         parent=None,
         call_id=None,
+        real_call=False,
     ):
         super().__init__(parent)
 
@@ -29,6 +31,7 @@ class IncomingCallDialog(QDialog):
         self.address = address
         self.client_id = client_id
         self.call_id = call_id
+        self.real_call = real_call
 
         self.setWindowTitle("Входящий звонок")
         self.resize(400, 220)
@@ -38,7 +41,7 @@ class IncomingCallDialog(QDialog):
         self.phone_label = QLabel(f"Номер: {phone}")
         self.client_label = QLabel(f"Клиент: {client_name}")
         self.address_label = QLabel(
-            f"Адресс: {address or 'Не указан'}"
+            f"Адрес: {address or 'Не указан'}"
             )
 
         buttons_layout = QHBoxLayout()
@@ -70,6 +73,18 @@ class IncomingCallDialog(QDialog):
         layout.addWidget(self.client_label)
         layout.addLayout(buttons_layout)
 
+        if self.real_call:
+            self.answer_button.hide()
+            self.reject_button.hide()
+            self.close_button = QPushButton("Закрыть")
+            self.close_button.clicked.connect(self.reject)
+            buttons_layout.addWidget(self.close_button)
+            layout.addWidget(QLabel("Управление звонком — на телефоне."))
+
+    def mark_finished(self):
+        self.setWindowTitle("Разговор завершён")
+        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose, True)
+
 
     def answer_call(self):
         self.done(1)
@@ -84,7 +99,7 @@ class IncomingCallDialog(QDialog):
             QMessageBox.warning(
                 self,
                 "Клиент не найден",
-                "Этот номер отсутсвует в базе клиентов."
+                "Этот номер отсутствует в базе клиентов."
             )
             return
 
