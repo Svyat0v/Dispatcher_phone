@@ -8,8 +8,11 @@ from PySide6.QtWidgets import (
     QTextEdit,
     QComboBox,
     QPushButton,
-    QMessageBox
+    QMessageBox,
+    QLabel
 )
+
+from app.windows.address_completion import AddressCompletion
 
 from app.services.order_service import (
     add_order,
@@ -75,6 +78,9 @@ class OrderDialog(QDialog):
         form.addRow("ФИО:", self.name_input)
         form.addRow("Телефон:", self.phone_input)
         form.addRow("Адрес:", self.address_input)
+        self.address_hint = QLabel()
+        form.addRow("", self.address_hint)
+        self.address_completion = AddressCompletion(self.address_input, self.address_hint, self)
         form.addRow("Описание:", self.description_input)
         form.addRow("Приоритет:", self.priority_input)
 
@@ -91,6 +97,9 @@ class OrderDialog(QDialog):
             self.save_button.setText("Сохранить изменения")
 
             self.load_order()
+
+        if self.address_input.text():
+            self.address_completion.timer.start()
 
     def save_order(self):
 

@@ -75,7 +75,7 @@ def parse_address(address):
         number = match.group(2)+suffix
     if len(parts)==1:
         # «деревня Медное, дом 5»; либо улица без населённого пункта — не угадываем.
-        if not re.match(r'^(?:г(?:ород)?|д(?:еревня)?|с(?:ело)?|п(?:ос(?:елок)?)?|пгт)\.?\s+',parts[0],re.I):
+        if not re.match(r'^(?:г(?:ород)?|д(?:еревня)?|с(?:ело)?|п(?:ос(?:елок)?)?|пгт)\.?\s+',parts[0],re.I) and not (len(str(address).split(',')) >= 2 and not re.match(r'^(?:ул(?:ица)?|пер(?:еулок)?|проспект|пр-т|шоссе|наб(?:ережная)?|проезд|площадь)\b', parts[0], re.I)):
             return None
         return locality_key(parts[0]), '', house_key(number)
     if len(parts)!=2:
@@ -109,6 +109,36 @@ class OfflineData:
             self.cache.clear()
         self.cache[address] = point
         return point
+
+    def suggest(self, query, limit=12):
+        """Suggestions are canonical addresses from the same DB as locate()."""
+        text = norm(query)
+        text = re.sub(r'(?<=\d)\s+(?:корпус|корп|к|строение|стр)\s+(?=\d)', lambda m: 'стр' if 'стр' in m.group() else 'к', text)
+        aliases = {'наб':'набережная','пер':'переулок','пр-т':'проспект','просп':'проспект','ш':'шоссе','пл':'площадь','б-р':'бульвар','пр-д':'проезд'}
+        tokens = [aliases.get(t,t) for t in text.split() if t not in {
+            'г','город','ул','улица','д','дом','деревня','с','село','п','пос','поселок','пгт',
+            'тверская','область','обл','калининский','район','округ','корп','корпус','к','стр','строение',
+            'россия'
+        }]
+        if len(text)<3 or not tokens:
+            return []
+        # Avoid unbounded work on very long pasted text.
+        tokens = tokens[:10]
+        conditions, params = [], []
+        for token in tokens:
+            if token[0].isdigit():
+                conditions.append("(house LIKE ? OR (' ' || street) LIKE ? OR (' ' || locality) LIKE ?)")
+                params.extend((token+'%', '% '+token+'%', '% '+token+'%'))
+            else:
+                conditions.append("(instr(locality,?)>0 OR instr(street,?)>0 OR instr(house,?)>0)")
+                params.extend((token, token, token))
+        sql = ('SELECT DISTINCT locality,street,house FROM addresses WHERE '+ ' AND '.join(conditions)
+               +' ORDER BY CASE WHEN locality=? THEN 0 WHEN locality LIKE ? THEN 1 ELSE 2 END, locality, street, length(house), house LIMIT ?')
+        params += [tokens[0], tokens[0]+'%', max(1,min(int(limit),30))]
+        def display(value):
+            return ' '.join(word[:1].upper()+word[1:] for word in value.split())
+        return [', '.join([display(city)] + ([display(street)] if street else []) + ['д. '+house])
+                for city, street, house in self.db.execute(sql, params) if city and house]
 
     def features(self, west,south,east,north,zoom):
         west,south,east,north = max(west,BOUNDS[0]),max(south,BOUNDS[1]),min(east,BOUNDS[2]),min(north,BOUNDS[3])

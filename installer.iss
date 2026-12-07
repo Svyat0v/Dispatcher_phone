@@ -15,7 +15,7 @@ PrivilegesRequired=lowest
 DisableProgramGroupPage=yes
 
 OutputDir=installer
-OutputBaseFilename=DispatcherPhone_Setup_v1.0.0
+OutputBaseFilename=DispatcherPhone_Setup_v1.0.1
 
 SetupIconFile=assets\dispatcher.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}

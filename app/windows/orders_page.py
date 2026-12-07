@@ -372,6 +372,7 @@ class OrdersPage(QWidget):
                     f"Не удалось открыть карту: {error}"
                 )
                 return
+            self.map_widget.marker_clicked.connect(self.select_from_map)
             self.map_panel_layout.addWidget(self.map_widget)
             self.map_widget.set_orders(self.map_orders, self.map_visible_orders)
 
@@ -390,6 +391,22 @@ class OrdersPage(QWidget):
         item = self.table.item(selected[0].row(), 0) if selected else None
         order_id = int(item.text()) if item is not None else None
         self.map_widget.select_order(order_id, focus=self.map_button.isChecked())
+
+    def select_from_map(self, order_id):
+        # Map contains filtered rows only. Never change filters or select by row index.
+        for row in range(self.table.rowCount()):
+            item = self.table.item(row, 0)
+            if item is not None and item.text() == str(order_id):
+                # Avoid redundant map focus when the user clicked a visible marker.
+                previous = self.table.blockSignals(True)
+                try:
+                    self.table.setCurrentCell(row, 0)
+                    self.table.selectRow(row)
+                    self.table.scrollToItem(item)
+                finally:
+                    self.table.blockSignals(previous)
+                self.map_widget.select_order(order_id, focus=False)
+                break
 
     def reset_filters(self):
         widgets = (
@@ -480,7 +497,7 @@ class OrdersPage(QWidget):
 
     def on_order_saved(self, order_id):
         self.load_orders()
-        if self.isVisible() and self.map_button.isChecked():
+        if self.isVisible():
             for row in range(self.table.rowCount()):
                 item = self.table.item(row, 0)
                 if item is not None and item.text() == str(order_id):

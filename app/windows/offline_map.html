@@ -59,20 +59,40 @@ html,body,#map{height:100%;margin:0}body{font:13px Arial,sans-serif;background:#
    }finally{fitting=false;}
  }
  map.on('dragstart',()=>{overview=false;});map.on('zoomstart',()=>{if(!fitting)overview=false;});
- const markers=L.layerGroup().addTo(map), manual=new Map();let visible=new Map(), selected=null, placing=false, lastRows='';
+ const markers=L.layerGroup().addTo(map);let visible=new Map(), selected=null, placing=false, lastRows='', bridge=null, pendingFocus=null;
  const place=document.getElementById('place'), remove=document.getElementById('remove'), fit=document.getElementById('fit'), info=document.getElementById('info');
  const colors={'Аварийная':'#dc2626','Срочная':'#d97706','Обычная':'#16a34a'};
- function point(id){return manual.get(id)||visible.get(id)?.point||null;}
+ function point(id){const row=visible.get(id);return row?.manualPoint||row?.point||null;}
  function mode(on){placing=on;place.classList.toggle('active',on);document.getElementById('map').classList.toggle('placing',on);place.textContent=on?'Отменить постановку':'Указать точку';}
- function render(){markers.clearLayers();let n=0;for(const [id,data] of visible){const p=point(id);if(!p)continue;n++;const marker=L.circleMarker(p,{radius:id===selected?11:8,weight:id===selected?3:2,color:id===selected?'#17283e':'#ffffff',fillColor:colors[data.priority]||'#64748b',fillOpacity:.95});const popup=document.createElement('div');popup.textContent='Заявка № '+id+' · '+data.priority+' · '+data.status+(manual.has(id)?' · вручную':' · по адресу OSM');marker.bindPopup(popup);marker.addTo(markers);}
-   place.disabled=selected===null;remove.disabled=selected===null||!manual.has(selected);fit.disabled=n===0;
-   info.textContent=(selected===null?'Выберите заявку':(placing?'Щёлкните по карте № '+selected:'№ '+selected+(manual.has(selected)?' · вручную':point(selected)?' · адрес найден':' · адрес не найден')))+' | Меток: '+n+'/'+visible.size;
+ function render(){
+   markers.clearLayers();let n=0;
+   for(const [id,data] of visible){
+     const p=point(id);if(!p)continue;n++;
+     const marker=L.circleMarker(p,{radius:id===selected?11:8,weight:id===selected?3:2,color:id===selected?'#17283e':'#ffffff',fillColor:colors[data.priority]||'#64748b',fillOpacity:.95,bubblingMouseEvents:false});
+     const popup=document.createElement('div');popup.textContent='Заявка № '+id+' · '+data.priority+' · '+data.status+(data.manualPoint?' · вручную':' · по адресу OSM');
+     marker.bindPopup(popup);marker.on('click',()=>{if(!placing&&bridge)bridge.markerClicked(id);});marker.addTo(markers);
+   }
+   place.disabled=selected===null;remove.disabled=selected===null||!visible.get(selected)?.manualPoint;fit.disabled=n===0;
+   info.textContent=(selected===null?'Выберите заявку':(placing?'Щёлкните по карте № '+selected:'№ '+selected+(visible.get(selected)?.manualPoint?' · вручную':point(selected)?' · адрес найден':' · адрес не найден')))+' | Меток: '+n+'/'+visible.size;
  }
- place.onclick=()=>{if(selected!==null){mode(!placing);render();}};remove.onclick=()=>{if(selected!==null){manual.delete(selected);mode(false);render();}};
- fit.onclick=()=>{overview=false;const p=[...visible.keys()].map(point).filter(Boolean);if(p.length===1)map.setView(p[0],17);else if(p.length>1)map.fitBounds(p,{padding:[25,25],maxZoom:17});};document.getElementById('region').onclick=()=>{overview=true;resize(true);};
- map.on('click',e=>{if(placing&&selected!==null&&visible.has(selected)&&region.contains(e.latlng)){manual.set(selected,[e.latlng.lat,e.latlng.lng]);mode(false);render();}});
- window.dispatchMap={updateOrders(rows,resetIds){const key=JSON.stringify(rows);if(key===lastRows&&!resetIds.length)return;lastRows=key;for(const id of resetIds)manual.delete(String(id));visible=new Map(rows.map(r=>[String(r.id),r]));if(!visible.has(selected)){selected=null;mode(false);}render();},select(id,focus){const next=id===null?null:String(id),target=visible.has(next)?next:null;if(target!==selected){selected=target;mode(false);render();}if(focus&&point(selected)){overview=false;const p=point(selected),z=Math.max(map.getZoom(),17);if(map.getZoom()!==z||map.getCenter().distanceTo(L.latLng(p))>1)map.setView(p,z);}},resize(){resize();}};
+ function focusPending(){
+   if(pendingFocus===null)return;
+   const el=map.getContainer();if(el.clientWidth<64||el.clientHeight<64)return;
+   const p=point(pendingFocus);pendingFocus=null;if(!p)return;
+   overview=false;const z=Math.max(map.getZoom(),17);
+   if(map.getZoom()!==z||map.getCenter().distanceTo(L.latLng(p))>1)map.setView(p,z,{animate:false});
+ }
+ place.onclick=()=>{if(selected!==null){mode(!placing);render();}};
+ remove.onclick=()=>{if(selected!==null&&bridge){mode(false);bridge.removePoint(selected);}};
+ fit.onclick=()=>{pendingFocus=null;overview=false;const p=[...visible.keys()].map(point).filter(Boolean);if(p.length===1)map.setView(p[0],17);else if(p.length>1)map.fitBounds(p,{padding:[25,25],maxZoom:17});};
+ document.getElementById('region').onclick=()=>{pendingFocus=null;overview=true;resize(true);};
+ map.on('click',e=>{if(placing&&bridge&&selected!==null&&visible.has(selected)&&region.contains(e.latlng)){mode(false);bridge.savePoint(selected,e.latlng.lat,e.latlng.lng);}});
+ window.dispatchMap={
+   updateOrders(rows,resetIds){const key=JSON.stringify(rows);if(key===lastRows&&!resetIds.length)return;lastRows=key;visible=new Map(rows.map(r=>[String(r.id),r]));if(!visible.has(selected)){selected=null;pendingFocus=null;mode(false);}render();},
+   select(id,focus){const next=id===null?null:String(id),target=visible.has(next)?next:null;if(target!==selected){selected=target;pendingFocus=null;mode(false);render();}if(focus&&point(selected)){pendingFocus=selected;focusPending();}},
+   resize(){resize();focusPending();}
+ };
  if(typeof ResizeObserver!=='undefined')new ResizeObserver(()=>window.dispatchMap.resize()).observe(document.getElementById('map'));
- render();requestAnimationFrame(()=>resize());new QWebChannel(qt.webChannelTransport,channel=>{channel.objects.mapData.ready();requestAnimationFrame(()=>resize());});
+ render();requestAnimationFrame(()=>resize());new QWebChannel(qt.webChannelTransport,channel=>{bridge=channel.objects.mapData;bridge.ready();requestAnimationFrame(()=>resize());});
 })();
 </script></body></html>
