@@ -17,7 +17,7 @@ class CrewDialog(QDialog):
         super().__init__(parent)
 
         self.crew_id = crew_id
-        self.setWindowTitle("Добавление бригады")
+        self.setWindowTitle("Добавление исполнителя")
         self.resize(400, 250)
 
         layout = QVBoxLayout(self)
@@ -39,14 +39,14 @@ class CrewDialog(QDialog):
         self.save_button.clicked.connect(self.save_crew)
 
         if self.crew_id is not None:
-            self.setWindowTitle("Редактирование бригады")
+            self.setWindowTitle("Редактирование исполнителя")
             self.load_crew()
 
     def load_crew(self):
         crew = get_crew_by_id(self.crew_id)
         if crew is None:
             self.save_button.setEnabled(False)
-            QMessageBox.warning(self, "Ошибка", "Бригада не найдена!")
+            QMessageBox.warning(self, "Ошибка", "Исполнитель не найден!")
             return
 
         self.name_input.setText(crew.name)
@@ -75,7 +75,7 @@ class CrewDialog(QDialog):
             QMessageBox.warning(
                 self,
                 "Ошибка",
-                "Не удалось сохранить бригаду. Проверьте название: оно должно быть уникальным."
+                "Не удалось сохранить исполнителя. Проверьте название: оно должно быть уникальным."
             )
             return
 

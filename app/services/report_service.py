@@ -50,7 +50,7 @@ def get_report(start_date, end_date):
                               counts.get("Новая", 0), counts.get("В работе", 0),
                               counts.get("Выполнена", 0), counts.get("Отменена", 0)))
         for crew_id, counts in by_crew.items():
-            name = "Не назначена" if crew_id is None else f"Бригада #{crew_id} (не найдена)"
+            name = "Не назначена" if crew_id is None else f"Исполнитель #{crew_id} (не найден)"
             crew_rows.append((name, sum(counts.values()),
                               counts.get("Новая", 0), counts.get("В работе", 0),
                               counts.get("Выполнена", 0), counts.get("Отменена", 0)))

@@ -26,7 +26,7 @@ def add_crew(name, leader, phone=None):
 
     except Exception as error:
         session.rollback()
-        logger.error("Ошибка создания бригады (%s)", type(error).__name__)
+        logger.error("Ошибка создания исполнителя (%s)", type(error).__name__)
         return None
 
     finally:
@@ -71,7 +71,7 @@ def update_crew(crew_id, name, leader, phone=None):
 
         except Exception as error:
             session.rollback()
-            logger.error("Ошибка редактирования бригады (%s)", type(error).__name__)
+            logger.error("Ошибка редактирования исполнителя (%s)", type(error).__name__)
             return False
 
 
@@ -84,25 +84,25 @@ def delete_crew(crew_id):
             session.execute(text("BEGIN IMMEDIATE"))
             crew = session.get(Crew, crew_id)
             if crew is None:
-                return False, "Бригада не найдена."
+                return False, "Исполнитель не найдена."
 
             linked_order = session.query(Order.id).filter(
                 Order.crew_id == crew_id
             ).first()
             if linked_order is not None:
                 return False, (
-                    "Удаление запрещено: с бригадой связаны заявки. "
+                    "Удаление запрещено: с исполнителем связаны заявки. "
                     "История работ должна быть сохранена."
                 )
 
             session.delete(crew)
             session.commit()
-            return True, "Бригада удалена."
+            return True, "Исполнитель удалён."
 
         except Exception as error:
             session.rollback()
-            logger.error("Ошибка удаления бригады (%s)", type(error).__name__)
-            return False, "Не удалось удалить бригаду."
+            logger.error("Ошибка удаления исполнителя (%s)", type(error).__name__)
+            return False, "Не удалось удалить исполнителя."
 
 
 

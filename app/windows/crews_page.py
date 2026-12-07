@@ -24,18 +24,18 @@ class CrewsPage(QWidget):
 
         layout = QVBoxLayout(self)
 
-        title = QLabel("Управление бригадами")
+        title = QLabel("Управление исполнителями")
 
-        self.add_button = QPushButton("Добавить бригаду")
+        self.add_button = QPushButton("Добавить исполнителя")
         self.add_button.clicked.connect(self.open_crew_dialog)
 
-        self.edit_button = QPushButton("Редактировать бригаду")
+        self.edit_button = QPushButton("Редактировать исполнителя")
         self.edit_button.clicked.connect(self.edit_selected_crew)
 
-        self.delete_button = QPushButton("Удалить бригаду")
+        self.delete_button = QPushButton("Удалить исполнителя")
         self.delete_button.clicked.connect(self.delete_selected_crew)
 
-        self.orders_button = QPushButton("Заявки бригады")
+        self.orders_button = QPushButton("Заявки исполнителя")
         self.orders_button.clicked.connect(self.open_crew_orders)
 
         self.table = QTableWidget()
@@ -81,7 +81,7 @@ class CrewsPage(QWidget):
             if active_orders:
                 status = "На выезде"
             else:
-                status = "Свободна"
+                status = "Свободен"
 
             values = [
                 str(crew.id),
@@ -108,7 +108,7 @@ class CrewsPage(QWidget):
         row = self.table.currentRow()
         item = self.table.item(row, 0) if row >= 0 else None
         if item is None or not self.table.selectedItems():
-            QMessageBox.warning(self, "Ошибка", "Выберите бригаду!")
+            QMessageBox.warning(self, "Ошибка", "Выберите исполнителя!")
             return
 
         crew_id = int(item.text())
@@ -121,7 +121,7 @@ class CrewsPage(QWidget):
         row = self.table.currentRow()
         item = self.table.item(row, 0) if row >= 0 else None
         if item is None or not self.table.selectedItems():
-            QMessageBox.warning(self, "Ошибка", "Выберите бригаду!")
+            QMessageBox.warning(self, "Ошибка", "Выберите исполнителя!")
             return
 
         crew_id = int(item.text())
@@ -129,7 +129,7 @@ class CrewsPage(QWidget):
         answer = QMessageBox.question(
             self,
             "Подтверждение удаления",
-            f"Удалить бригаду «{name}»?",
+            f"Удалить исполнителя «{name}»?",
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No
         )
@@ -148,7 +148,7 @@ class CrewsPage(QWidget):
         row = self.table.currentRow()
         item = self.table.item(row, 0) if row >= 0 else None
         if item is None or not self.table.selectedItems():
-            QMessageBox.warning(self, "Ошибка", "Выберите бригаду!")
+            QMessageBox.warning(self, "Ошибка", "Выберите исполнителя!")
             return
 
         dialog = CrewOrdersDialog(int(item.text()), parent=self)

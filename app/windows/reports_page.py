@@ -35,7 +35,7 @@ class ReportsPage(QWidget):
         self.export_button.setEnabled(False)
         period.addWidget(self.export_button)
         layout.addLayout(period)
-        self.note = QLabel("Период по дате создания. Статусы и бригады — текущие.")
+        self.note = QLabel("Период по дате создания. Статусы и исполнители — текущие.")
         self.note.setWordWrap(True)
         layout.addWidget(self.note)
 
@@ -55,10 +55,10 @@ class ReportsPage(QWidget):
         for chart in (self.call_chart, self.order_chart, self.priority_chart):
             charts.addWidget(chart, 1)
         layout.addLayout(charts)
-        layout.addWidget(QLabel("Заявки по бригадам"))
+        layout.addWidget(QLabel("Заявки по исполнителям"))
         self.table = QTableWidget(0, 6)
         self.table.setHorizontalHeaderLabels([
-            "Бригада", "Всего", "Новые", "В работе", "Выполнены", "Отменены"
+            "Исполнитель", "Всего", "Новые", "В работе", "Выполнены", "Отменены"
         ])
         self.table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)

@@ -66,7 +66,7 @@ class MainWindow(QMainWindow):
         sidebar.setContentsMargins(12, 16, 12, 12)
         sidebar.setSpacing(7)
 
-        brand = QLabel("Dispatcher Phone")
+        brand = QLabel("Диспетчер 24")
         brand.setObjectName("brandTitle")
         sidebar.addWidget(brand)
         subtitle = QLabel("Диспетчерская служба МУП")
@@ -78,7 +78,7 @@ class MainWindow(QMainWindow):
         self.clients_button = QPushButton("Клиенты")
         self.calls_button = QPushButton("Звонки")
         self.orders_button = QPushButton("Заявки")
-        self.crews_button = QPushButton("Бригады")
+        self.crews_button = QPushButton("Исполнители")
         self.reports_button = QPushButton("Отчёты")
 
         sidebar.addWidget(self.clients_button)

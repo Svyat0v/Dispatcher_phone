@@ -54,7 +54,7 @@ class OrdersPage(QWidget):
         self.crew_combo = QComboBox()
 
         self.assign_crew_button = QPushButton(
-            "Назначить бригаду"
+            "Назначить исполнителя"
         )
 
         self.play_recording_button = QPushButton(
@@ -88,7 +88,7 @@ class OrdersPage(QWidget):
             self.priority_filter.addItem(priority, priority)
 
         self.crew_filter = QComboBox()
-        self.crew_filter.addItem("Все бригады", None)
+        self.crew_filter.addItem("Все исполнители", None)
         self.crew_filter.addItem("Не назначена", 0)
         self.reset_filters_button = QPushButton("Сбросить")
         self.count_label = QLabel()
@@ -114,7 +114,7 @@ class OrdersPage(QWidget):
             "Описание",
             "Приоритет",
             "Статус",
-            "Бригада",
+            "Исполнитель",
             "ID звонка"
         ])
 
@@ -240,7 +240,7 @@ class OrdersPage(QWidget):
         previous_block = self.crew_filter.blockSignals(True)
         try:
             self.crew_filter.clear()
-            self.crew_filter.addItem("Все бригады", None)
+            self.crew_filter.addItem("Все исполнители", None)
             self.crew_filter.addItem("Не назначена", 0)
             for crew in crews:
                 self.crew_filter.addItem(crew.name, crew.id)
@@ -361,7 +361,7 @@ class OrdersPage(QWidget):
             QMessageBox.warning(
                 self,
                 "Ошибка",
-                "Нет доступных бригад для выбора!"
+                "Нет доступных исполнителей для выбора!"
             )
             return
 
@@ -376,14 +376,14 @@ class OrdersPage(QWidget):
             QMessageBox.information(
                 self,
                 "Успешно",
-                "Бригада назначена на заявку!"
+                "Исполнитель назначен на заявку!"
             )
 
         else:
             QMessageBox.warning(
                 self,
                 "Ошибка",
-                "Не удалось назначить бригаду!"
+                "Не удалось назначить исполнителя!"
             )
 
 

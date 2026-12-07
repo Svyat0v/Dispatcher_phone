@@ -93,7 +93,7 @@ def update_order_status(order_id, new_status):
 
         # Запрещаем начало работы без бригады
         if new_status == "В работе" and order.crew_id is None:
-            print("Сначала назначьте бригаду!")
+            print("Сначала назначьте исполнителя!")
             return False
 
         # Проверяем занятость бригады
@@ -107,7 +107,7 @@ def update_order_status(order_id, new_status):
 
             if active_order:
                 print(
-                    f"Бригада уже выполняет заявку № {active_order.id}"
+                    f"Исполнитель уже выполняет заявку № {active_order.id}"
                 )
                 return False
 
@@ -152,7 +152,7 @@ def assign_crew(order_id, crew_id):
         ).all()
 
         if active_orders:
-            print("Бригада уже выполняет другую заявку!")
+            print("Исполнитель уже выполняет другую заявку!")
             return False
 
         if order.crew_id == crew.id:
@@ -162,7 +162,7 @@ def assign_crew(order_id, crew_id):
         old_name = old_crew.name if old_crew else (
             f"ID {order.crew_id}" if order.crew_id is not None else None
         )
-        add_order_history(session, order.id, "Назначение бригады", old_name, crew.name)
+        add_order_history(session, order.id, "Назначение исполнитель", old_name, crew.name)
         order.crew_id = crew.id
 
         session.commit()

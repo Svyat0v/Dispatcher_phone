@@ -13,10 +13,10 @@ class CrewOrdersDialog(QDialog):
         super().__init__(parent)
         self.crew_id = crew_id
         crew = get_crew_by_id(crew_id)
-        self.setWindowTitle("Заявки бригады")
+        self.setWindowTitle("Заявки исполнителя")
         self.resize(1000, 550)
         layout = QVBoxLayout(self)
-        self.title = QLabel(crew.name if crew else "Бригада не найдена")
+        self.title = QLabel(crew.name if crew else "Исполнитель не найден")
         layout.addWidget(self.title)
         self.tabs = QTabWidget()
         self.current_table = self.create_table()

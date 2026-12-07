@@ -15,7 +15,7 @@ def export_report(path, data, start_date, end_date):
         sheet.append([f'Период: {start_date:%d.%m.%Y} — {end_date:%d.%m.%Y}'])
         sheet.merge_cells(start_row=1, start_column=1, end_row=1, end_column=len(headings))
         sheet['A1'].font = Font(bold=True, size=13)
-        sheet.append(['По дате создания; статусы и бригады — текущие.'])
+        sheet.append(['По дате создания; статусы и исполнителя — текущие.'])
         sheet.merge_cells(start_row=2, start_column=1, end_row=2, end_column=len(headings))
         sheet['A2'].alignment = Alignment(wrap_text=True)
         sheet.row_dimensions[2].height = 30
@@ -52,8 +52,8 @@ def export_report(path, data, start_date, end_date):
         return [(label, values.get(key, 0)) for key, label in labels.items()] + [(str(key or 'Не указан'), value) for key, value in values.items() if key not in labels]
     fill(wb.create_sheet('Звонки'), ['Статус', 'Количество'], [('Всего', data['calls_total'])] + counts(calls, {'answered':'Принятые', 'missed':'Пропущенные', 'rejected':'Отклонённые', 'ringing':'Ожидание'}), [45, 22])
     fill(wb.create_sheet('Заявки'), ['Показатель', 'Количество'], [('Всего', data['orders_total'])] + counts(orders, {s:s for s in ('Новая','В работе','Выполнена','Отменена')}) + [('Приоритет: ' + label, value) for label, value in counts(priorities, {s:s for s in ('Обычная','Срочная','Аварийная')})], [45, 22])
-    crews = wb.create_sheet('Бригады')
-    fill(crews, ['Бригада','Всего','Новые','В работе','Выполнены','Отменены'], data['crews'], [38, 15, 15, 15, 17, 17])
+    crews = wb.create_sheet('Исполнители')
+    fill(crews, ['Исполнитель','Всего','Новые','В работе','Выполнены','Отменены'], data['crews'], [38, 15, 15, 15, 17, 17])
     crews.auto_filter.ref = f'A3:F{crews.max_row}'
     path = Path(path)
     if path.suffix.lower() != '.xlsx':
