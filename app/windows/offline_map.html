@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file: qrc: 'unsafe-inline'; style-src 'self' file: 'unsafe-inline'; img-src data: file: qrc:;">
+<link rel="stylesheet" href="leaflet.css"><script src="leaflet.js"></script><script src="qrc:///qtwebchannel/qwebchannel.js"></script><script src="tiles/manifest.js"></script>
+<style>
+html,body,#map{height:100%;margin:0}body{font:13px Arial,sans-serif;background:#f2efe8}#map{background:#f2efe8}
+#tools{position:absolute;z-index:1000;top:8px;right:8px;left:48px;display:flex;flex-wrap:wrap;gap:5px;align-items:center;pointer-events:none}#tools button,#info{pointer-events:auto;background:white;color:#193049;border:1px solid #bac8d7;border-radius:5px;padding:5px 8px;box-shadow:0 1px 3px #0002}#tools button:disabled{opacity:.55}#tools button.active{background:#dbeafe;border-color:#2563eb}#info{font-size:12px}#legend{position:absolute;bottom:22px;left:8px;z-index:900;background:#fffffff0;padding:4px 7px;border-radius:4px;font-size:11px}#map.placing{cursor:crosshair}#notice{position:absolute;top:50%;left:50%;transform:translate(-50%,-50%);z-index:1100;background:white;padding:10px;border-radius:5px;text-align:center;max-width:70%;pointer-events:none}.townlabel{background:#ffffffb0;border:0;box-shadow:none;padding:1px 3px;font-size:11px;font-weight:bold}.townlabel:before{display:none}
+</style></head><body><div id="map"></div><div id="notice">Подключение локальной карты…</div>
+<div id="tools"><button id="place" disabled>Указать точку</button><button id="remove" disabled>Сбросить ручную</button><button id="fit" title="Показать метки с учётом минимального масштаба" disabled>Все метки</button><button id="region" title="Начальный обзор без пустых полей; весь район доступен перемещением">Обзор района</button><span id="info">Выберите заявку</span></div>
+<div id="legend"><span style="color:#dc2626">●</span> Аварийная &nbsp; <span style="color:#d97706">●</span> Срочная &nbsp; <span style="color:#16a34a">●</span> Обычная &nbsp; | &nbsp; Офлайн</div>
+<script>
+(function(){
+ const notice=document.getElementById('notice');if(typeof L==='undefined'||typeof QWebChannel==='undefined'){notice.textContent='Не удалось открыть локальные компоненты карты.';return;}
+ const region=L.latLngBounds([56.32,35.15],[57.16,36.82]);
+ const map=L.map('map',{minZoom:8,maxZoom:19,maxBounds:region,maxBoundsViscosity:1,zoomSnap:0.25,zoomDelta:0.5,preferCanvas:true,zoomAnimation:false,fadeAnimation:false}).setView([56.74,35.985],10);
+ map.attributionControl.setPrefix(false);map.attributionControl.addAttribution('&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a> (ODbL)');
+ const manifest=window.DISPATCHER_TILES;
+ if(manifest&&manifest.levels){
+   const levels=Object.fromEntries(Object.entries(manifest.levels).map(([z,keys])=>[z,new Set(keys)]));
+   const RasterLayer=L.GridLayer.extend({createTile(coords,done){
+     const tile=document.createElement('div');tile.style.cssText='position:absolute;overflow:hidden;background:#f2efe8';
+     let x=coords.x,y=coords.y,z=coords.z,factor=1;
+     // Sparse high zooms: use the appropriate crop of an existing parent tile.
+     while(z>=8&&!levels[z]?.has(x*2**z+y)){x=Math.floor(x/2);y=Math.floor(y/2);z--;factor*=2;}
+     if(z<8){setTimeout(()=>done(null,tile),0);return tile;}
+     const img=document.createElement('img');img.alt='';img.draggable=false;
+     img.style.cssText=`position:absolute;max-width:none;max-height:none;width:${256*factor}px;height:${256*factor}px;left:${-256*(coords.x-x*factor)}px;top:${-256*(coords.y-y*factor)}px;pointer-events:none`;
+     img.onload=()=>done(null,tile);img.onerror=()=>done(new Error('Локальный тайл отсутствует'),tile);
+     tile.appendChild(img);img.src=`tiles/${z}/${x}/${y}.png`;return tile;
+   }});
+   const layer=new RasterLayer({tileSize:256,bounds:region,noWrap:true,minZoom:8,maxZoom:19,maxNativeZoom:manifest.maxZoom,keepBuffer:2,updateWhenIdle:false,updateWhenZooming:false,updateInterval:100});
+   layer.on('tileerror',()=>{notice.hidden=false;notice.textContent='Не хватает файла карты. Повторите построение тайлов.';});
+   layer.addTo(map);notice.hidden=true;
+ }else{notice.textContent='Тайлы не подготовлены. Закройте приложение и выполните python tools/render_tiles.py.';}
+ // Cover, not contain: a rectangular viewport must remain inside the downloaded area.
+ // Calculate from zoom 0 so a previous minimum cannot affect later resizes.
+ let overview=true,fitting=false,lastSize='';
+ function coverZoom(w,h){
+   const nw=map.project(region.getNorthWest(),0),se=map.project(region.getSouthEast(),0);
+   const scale=Math.max(w/(se.x-nw.x),h/(se.y-nw.y));
+   const step=L.Browser.any3d?0.25:1;
+   return Math.min(map.getMaxZoom(),Math.max(8,Math.ceil(Math.log2(scale)/step)*step));
+ }
+ function resize(force=false){
+   const el=map.getContainer(),w=el.clientWidth,h=el.clientHeight;if(w<64||h<64)return;
+   const key=w+'x'+h;if(!force&&key===lastSize)return;
+   lastSize=key;fitting=true;
+   try{
+     map.invalidateSize({pan:false,debounceMoveend:true});
+     const minimum=coverZoom(w,h);
+     if(map.getMinZoom()!==minimum)map.setMinZoom(minimum);
+     if(overview||force){
+       const nw=map.project(region.getNorthWest(),minimum),se=map.project(region.getSouthEast(),minimum);
+       const center=map.unproject(nw.add(se).divideBy(2),minimum);
+       map.setView(center,minimum,{animate:false});
+     }else{
+       map.panInsideBounds(region,{animate:false});
+     }
+   }finally{fitting=false;}
+ }
+ map.on('dragstart',()=>{overview=false;});map.on('zoomstart',()=>{if(!fitting)overview=false;});
+ const markers=L.layerGroup().addTo(map), manual=new Map();let visible=new Map(), selected=null, placing=false, lastRows='';
+ const place=document.getElementById('place'), remove=document.getElementById('remove'), fit=document.getElementById('fit'), info=document.getElementById('info');
+ const colors={'Аварийная':'#dc2626','Срочная':'#d97706','Обычная':'#16a34a'};
+ function point(id){return manual.get(id)||visible.get(id)?.point||null;}
+ function mode(on){placing=on;place.classList.toggle('active',on);document.getElementById('map').classList.toggle('placing',on);place.textContent=on?'Отменить постановку':'Указать точку';}
+ function render(){markers.clearLayers();let n=0;for(const [id,data] of visible){const p=point(id);if(!p)continue;n++;const marker=L.circleMarker(p,{radius:id===selected?11:8,weight:id===selected?3:2,color:id===selected?'#17283e':'#ffffff',fillColor:colors[data.priority]||'#64748b',fillOpacity:.95});const popup=document.createElement('div');popup.textContent='Заявка № '+id+' · '+data.priority+' · '+data.status+(manual.has(id)?' · вручную':' · по адресу OSM');marker.bindPopup(popup);marker.addTo(markers);}
+   place.disabled=selected===null;remove.disabled=selected===null||!manual.has(selected);fit.disabled=n===0;
+   info.textContent=(selected===null?'Выберите заявку':(placing?'Щёлкните по карте № '+selected:'№ '+selected+(manual.has(selected)?' · вручную':point(selected)?' · адрес найден':' · адрес не найден')))+' | Меток: '+n+'/'+visible.size;
+ }
+ place.onclick=()=>{if(selected!==null){mode(!placing);render();}};remove.onclick=()=>{if(selected!==null){manual.delete(selected);mode(false);render();}};
+ fit.onclick=()=>{overview=false;const p=[...visible.keys()].map(point).filter(Boolean);if(p.length===1)map.setView(p[0],17);else if(p.length>1)map.fitBounds(p,{padding:[25,25],maxZoom:17});};document.getElementById('region').onclick=()=>{overview=true;resize(true);};
+ map.on('click',e=>{if(placing&&selected!==null&&visible.has(selected)&&region.contains(e.latlng)){manual.set(selected,[e.latlng.lat,e.latlng.lng]);mode(false);render();}});
+ window.dispatchMap={updateOrders(rows,resetIds){const key=JSON.stringify(rows);if(key===lastRows&&!resetIds.length)return;lastRows=key;for(const id of resetIds)manual.delete(String(id));visible=new Map(rows.map(r=>[String(r.id),r]));if(!visible.has(selected)){selected=null;mode(false);}render();},select(id,focus){const next=id===null?null:String(id),target=visible.has(next)?next:null;if(target!==selected){selected=target;mode(false);render();}if(focus&&point(selected)){overview=false;const p=point(selected),z=Math.max(map.getZoom(),17);if(map.getZoom()!==z||map.getCenter().distanceTo(L.latLng(p))>1)map.setView(p,z);}},resize(){resize();}};
+ if(typeof ResizeObserver!=='undefined')new ResizeObserver(()=>window.dispatchMap.resize()).observe(document.getElementById('map'));
+ render();requestAnimationFrame(()=>resize());new QWebChannel(qt.webChannelTransport,channel=>{channel.objects.mapData.ready();requestAnimationFrame(()=>resize());});
+})();
+</script></body></html>

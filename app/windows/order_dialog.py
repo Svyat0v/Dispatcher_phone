@@ -1,3 +1,5 @@
+from PySide6.QtCore import QObject, Signal
+from PySide6.QtWidgets import QApplication
 from PySide6.QtWidgets import (
     QDialog,
     QVBoxLayout,
@@ -14,6 +16,20 @@ from app.services.order_service import (
     get_order_by_id,
     update_order,
 )
+
+
+class _OrderEvents(QObject):
+    saved = Signal(int)
+
+
+def order_events():
+    """Один сигнал для всех форм заявок, включая карточку звонка."""
+    app = QApplication.instance()
+    events = getattr(app, "_dispatcher_order_events", None)
+    if events is None:
+        events = _OrderEvents(app)
+        app._dispatcher_order_events = events
+    return events
 
 
 class OrderDialog(QDialog):
@@ -41,6 +57,7 @@ class OrderDialog(QDialog):
         self.name_input = QLineEdit()
         self.phone_input = QLineEdit()
         self.address_input = QLineEdit()
+        self.address_input.setPlaceholderText("Тверь, ул. Советская, д. 10")
 
         self.name_input.setText(initial_name)
         self.phone_input.setText(initial_phone)
@@ -128,7 +145,9 @@ class OrderDialog(QDialog):
             "Заявка сохранена!"
         )
 
+        saved_id = self.order_id if self.order_id is not None else int(result)
         self.accept()
+        order_events().saved.emit(saved_id)
 
     def load_order(self):
 

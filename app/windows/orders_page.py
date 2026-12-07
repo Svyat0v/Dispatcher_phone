@@ -11,8 +11,10 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QDialog,
     QLineEdit,
-    QLabel
+    QLabel,
+    QSplitter
 )
+from PySide6.QtCore import Qt, QTimer
 from pathlib import Path
 from app.services.order_service import (
     get_all_orders,
@@ -20,10 +22,18 @@ from app.services.order_service import (
     assign_crew
 )
 from app.services.crew_service import get_all_crews
-from app.windows.order_dialog import OrderDialog
+from app.windows.order_dialog import OrderDialog, order_events
 from app.windows.order_history_dialog import OrderHistoryDialog
 from app.services.call_service import get_call_by_id
 from app.windows.recording_dialog import RecordingDialog
+
+# Qt WebEngine импортируется заранее, а само окно карты — только по запросу.
+try:
+    from app.windows.orders_map_widget import OrdersMapWidget
+    MAP_IMPORT_ERROR = None
+except (ImportError, OSError) as error:
+    OrdersMapWidget = None
+    MAP_IMPORT_ERROR = str(error)
 
 
 class OrdersPage(QWidget):
@@ -138,16 +148,45 @@ class OrdersPage(QWidget):
             QAbstractItemView.EditTrigger.NoEditTriggers
         )
 
-        # Расположение элементов
-        layout.addWidget(self.add_button)
-        layout.addWidget(self.edit_button)
-        layout.addWidget(self.history_button)
+        # Компактная панель действий: все прежние кнопки остаются.
+        actions_layout = QHBoxLayout()
+        for button in (self.add_button, self.edit_button,
+                       self.history_button, self.play_recording_button):
+            actions_layout.addWidget(button)
+        layout.addLayout(actions_layout)
         layout.addLayout(status_layout)
         layout.addLayout(crew_layout)
         layout.addLayout(filter_layout)
-        layout.addWidget(self.count_label)
-        layout.addWidget(self.table)
-        layout.addWidget(self.play_recording_button)
+
+        # Счётчик заявок и переключатель карты.
+        self.map_button = QPushButton("Показать карту")
+        self.map_button.setCheckable(True)
+        count_layout = QHBoxLayout()
+        count_layout.addWidget(self.count_label)
+        count_layout.addStretch()
+        count_layout.addWidget(self.map_button)
+        layout.addLayout(count_layout)
+
+        # Карта снизу: таблица сохраняет всю доступную ширину.
+        self.map_splitter = QSplitter(Qt.Orientation.Vertical)
+        self.map_splitter.setChildrenCollapsible(False)
+        self.table.setMinimumHeight(110)
+        self.map_splitter.addWidget(self.table)
+        self.map_panel = QWidget()
+        self.map_panel_layout = QVBoxLayout(self.map_panel)
+        self.map_panel_layout.setContentsMargins(0, 0, 0, 0)
+        self.map_splitter.addWidget(self.map_panel)
+        self.map_splitter.setStretchFactor(0, 1)
+        self.map_splitter.setStretchFactor(1, 1)
+        layout.addWidget(self.map_splitter, 1)
+        self.map_panel.hide()
+
+        # Не создаём браузер и не загружаем карту до нажатия кнопки.
+        self.map_widget = None
+        self.map_orders = []
+        self.map_visible_orders = []
+        self.map_button.toggled.connect(self.toggle_map)
+        self.table.itemSelectionChanged.connect(self.sync_map_selection)
 
         # Подключение кнопок
         self.add_button.clicked.connect(
@@ -177,6 +216,8 @@ class OrdersPage(QWidget):
         self.priority_filter.currentIndexChanged.connect(self.load_orders)
         self.crew_filter.currentIndexChanged.connect(self.load_orders)
         self.reset_filters_button.clicked.connect(self.reset_filters)
+
+        order_events().saved.connect(self.on_order_saved)
 
         # Загружаем заявки при открытии
         self.load_orders()
@@ -306,6 +347,50 @@ class OrdersPage(QWidget):
                     QTableWidgetItem(value)
                 )
 
+        # Карта использует тот же результат фильтрации, что и таблица.
+        self.map_orders = orders
+        self.map_visible_orders = filtered_orders
+        if self.map_widget is not None:
+            self.map_widget.set_orders(orders, filtered_orders)
+            self.sync_map_selection()
+
+    def toggle_map(self, visible):
+        if not visible:
+            self.map_panel.hide()
+            self.map_button.setText("Показать карту")
+            return
+
+        if self.map_widget is None:
+            try:
+                if OrdersMapWidget is None:
+                    raise ImportError(MAP_IMPORT_ERROR)
+                self.map_widget = OrdersMapWidget(self.map_panel)
+            except (ImportError, OSError) as error:
+                self.map_button.setChecked(False)
+                QMessageBox.warning(
+                    self, "Карта недоступна",
+                    f"Не удалось открыть карту: {error}"
+                )
+                return
+            self.map_panel_layout.addWidget(self.map_widget)
+            self.map_widget.set_orders(self.map_orders, self.map_visible_orders)
+
+        self.map_panel.show()
+        self.map_button.setText("Скрыть карту")
+        height = max(300, self.map_splitter.height())
+        self.map_splitter.setSizes([height * 55 // 100, height * 45 // 100])
+        self.sync_map_selection()
+        QTimer.singleShot(0, self.map_widget.refresh_view)
+
+    def sync_map_selection(self):
+        if self.map_widget is None:
+            return
+        # Используем ID выделенной строки, а не порядковый номер.
+        selected = self.table.selectionModel().selectedRows(0)
+        item = self.table.item(selected[0].row(), 0) if selected else None
+        order_id = int(item.text()) if item is not None else None
+        self.map_widget.select_order(order_id, focus=self.map_button.isChecked())
+
     def reset_filters(self):
         widgets = (
             self.search_input, self.status_filter,
@@ -391,8 +476,18 @@ class OrdersPage(QWidget):
 
         dialog = OrderDialog(self)
 
-        if dialog.exec() == QDialog.DialogCode.Accepted:
-            self.load_orders()
+        dialog.exec()
+
+    def on_order_saved(self, order_id):
+        self.load_orders()
+        if self.isVisible() and self.map_button.isChecked():
+            for row in range(self.table.rowCount()):
+                item = self.table.item(row, 0)
+                if item is not None and item.text() == str(order_id):
+                    self.table.setCurrentCell(row, 0)
+                    self.table.selectRow(row)
+                    self.table.scrollToItem(item)
+                    break
 
     def play_call_recording(self):
 
@@ -462,9 +557,7 @@ class OrdersPage(QWidget):
             order_id=order_id
         )
 
-        if dialog.exec() == QDialog.DialogCode.Accepted:
-
-            self.load_orders()
+        dialog.exec()
 
     def open_order_history(self):
         row = self.table.currentRow()
