@@ -1,4 +1,6 @@
-from PySide6.QtCore import QObject, Signal
+import logging
+
+from PySide6.QtCore import QObject, Signal, Qt
 from PySide6.QtWidgets import QApplication
 from PySide6.QtWidgets import (
     QDialog,
@@ -13,6 +15,7 @@ from PySide6.QtWidgets import (
 )
 
 from app.windows.address_completion import AddressCompletion
+from app.services.order_duplicate_service import address_key, find_active_duplicates
 
 from app.services.order_service import (
     add_order,
@@ -50,6 +53,7 @@ class OrderDialog(QDialog):
 
         self.call_id = call_id
         self.order_id = order_id
+        self._original_address = None
 
         self.setWindowTitle("Новая заявка")
         self.resize(500, 450)
@@ -117,6 +121,11 @@ class OrderDialog(QDialog):
             )
             return
 
+        if (self.order_id is None or
+                address_key(address) != address_key(self._original_address)):
+            if not self.confirm_address(address):
+                return
+
         if self.order_id is None:
 
             result = add_order(
@@ -158,6 +167,42 @@ class OrderDialog(QDialog):
         self.accept()
         order_events().saved.emit(saved_id)
 
+    def confirm_address(self, address):
+        try:
+            duplicates = find_active_duplicates(address, exclude_id=self.order_id)
+        except Exception as error:
+            logging.getLogger(__name__).error(
+                "Не удалось проверить повторные заявки (%s)", type(error).__name__
+            )
+            text = "Не удалось проверить наличие повторных заявок. Сохранить без проверки?"
+            title = "Проверка адреса недоступна"
+        else:
+            if not duplicates:
+                return True
+            lines = []
+            for row in duplicates[:8]:
+                description = " ".join((row.description or "").split())
+                if len(description) > 160:
+                    description = description[:157] + "..."
+                lines.append(f"№ {row.id} — {row.status}\n{row.address}\n{description}")
+            if len(duplicates) > 8:
+                lines.append(f"И ещё {len(duplicates) - 8} заявок.")
+            title = "Возможная повторная заявка"
+            text = ("По этому адресу уже есть активные заявки:\n\n"
+                    + "\n\n".join(lines)
+                    + "\n\nВсё равно сохранить заявку?")
+        dialog = QMessageBox(self)
+        dialog.setIcon(QMessageBox.Icon.Warning)
+        dialog.setWindowTitle(title)
+        dialog.setTextFormat(Qt.TextFormat.PlainText)
+        dialog.setText(text)
+        dialog.setStandardButtons(QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
+        dialog.button(QMessageBox.StandardButton.Yes).setText("Всё равно сохранить")
+        dialog.button(QMessageBox.StandardButton.No).setText("Вернуться")
+        dialog.setDefaultButton(QMessageBox.StandardButton.No)
+        dialog.setEscapeButton(QMessageBox.StandardButton.No)
+        return dialog.exec() == QMessageBox.StandardButton.Yes
+
     def load_order(self):
 
         order = get_order_by_id(self.order_id)
@@ -168,6 +213,7 @@ class OrderDialog(QDialog):
 
         self.name_input.setText(order.client_name)
         self.phone_input.setText(order.phone)
+        self._original_address = order.address
         self.address_input.setText(order.address)
 
         self.description_input.setPlainText(

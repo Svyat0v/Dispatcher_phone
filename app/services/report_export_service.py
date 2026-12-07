@@ -1,4 +1,4 @@
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 
 
@@ -15,7 +15,7 @@ def export_report(path, data, start_date, end_date):
         sheet.append([f'Период: {start_date:%d.%m.%Y} — {end_date:%d.%m.%Y}'])
         sheet.merge_cells(start_row=1, start_column=1, end_row=1, end_column=len(headings))
         sheet['A1'].font = Font(bold=True, size=13)
-        sheet.append(['По дате создания; статусы и исполнителя — текущие.'])
+        sheet.append(['По дате создания; статусы и исполнители — текущие.'])
         sheet.merge_cells(start_row=2, start_column=1, end_row=2, end_column=len(headings))
         sheet['A2'].alignment = Alignment(wrap_text=True)
         sheet.row_dimensions[2].height = 30
@@ -26,10 +26,12 @@ def export_report(path, data, start_date, end_date):
         for values in rows:
             sheet.append(list(values))
             for cell in sheet[sheet.max_row]:
-                # Названия бригад должны оставаться текстом, а не формулами.
+                # Пользовательские строки должны оставаться текстом, а не формулами.
                 if isinstance(cell.value, str):
                     cell.data_type = 's'
                 cell.alignment = Alignment(vertical='center', wrap_text=True)
+                if isinstance(cell.value, datetime):
+                    cell.number_format = 'dd.mm.yyyy hh:mm:ss'
                 if sheet.max_row % 2 == 0:
                     cell.fill = PatternFill('solid', fgColor='EDF3F8')
         for i, width in enumerate(widths, 1):
@@ -55,6 +57,17 @@ def export_report(path, data, start_date, end_date):
     crews = wb.create_sheet('Исполнители')
     fill(crews, ['Исполнитель','Всего','Новые','В работе','Выполнены','Отменены'], data['crews'], [38, 15, 15, 15, 17, 17])
     crews.auto_filter.ref = f'A3:F{crews.max_row}'
+    if 'order_rows' in data:
+        journal = wb.create_sheet('Журнал заявок')
+        fill(journal, ['ID', 'Дата создания', 'Адрес', 'Описание', 'Приоритет',
+                       'Статус', 'Исполнитель', 'ID звонка'],
+             data['order_rows'], [10, 23, 48, 62, 16, 16, 32, 13])
+        journal.auto_filter.ref = f'A3:H{journal.max_row}'
+    if 'call_rows' in data:
+        journal = wb.create_sheet('Журнал звонков')
+        fill(journal, ['ID', 'Дата создания', 'Тип', 'Статус', 'Длительность, сек.'],
+             data['call_rows'], [10, 23, 18, 19, 24])
+        journal.auto_filter.ref = f'A3:E{journal.max_row}'
     path = Path(path)
     if path.suffix.lower() != '.xlsx':
         path = path.with_suffix('.xlsx')

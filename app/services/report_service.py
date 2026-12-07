@@ -55,6 +55,24 @@ def get_report(start_date, end_date):
                               counts.get("Новая", 0), counts.get("В работе", 0),
                               counts.get("Выполнена", 0), counts.get("Отменена", 0)))
 
+        # Keep the detailed rows in the same report snapshot and period.
+        crew_names = {crew.id: crew.name for crew in crews}
+        order_rows = []
+        for order in orders.order_by(Order.created_at, Order.id).all():
+            executor = ("Не назначена" if order.crew_id is None else
+                        crew_names.get(order.crew_id, f"ID {order.crew_id} (не найден)"))
+            order_rows.append((order.id, order.created_at, order.address,
+                               order.description, order.priority, order.status,
+                               executor, order.call_id))
+        call_statuses = {"answered": "Принят", "missed": "Пропущен",
+                         "rejected": "Отклонён", "ringing": "Ожидание"}
+        call_types = {"incoming": "Входящий", "outgoing": "Исходящий"}
+        call_rows = [(call.id, call.created_at,
+                      call_types.get(call.call_type, call.call_type),
+                      call_statuses.get(call.status, call.status),
+                      call.duration)
+                     for call in calls.order_by(Call.created_at, Call.id).all()]
+
         return {
             "calls_total": sum(call_counts.values()),
             "calls": call_counts,
@@ -63,4 +81,6 @@ def get_report(start_date, end_date):
             "orders": order_counts,
             "priorities": priority_counts,
             "crews": crew_rows,
+            "order_rows": order_rows,
+            "call_rows": call_rows,
         }
