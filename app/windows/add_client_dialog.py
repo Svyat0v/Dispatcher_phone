@@ -3,6 +3,7 @@ from PySide6.QtWidgets import (
     QVBoxLayout,
     QLabel,
     QLineEdit,
+    QTextEdit,
     QPushButton
 )
 from app.services.client_service import add_client, update_client
@@ -17,20 +18,23 @@ class AddClientDialog(QDialog):
         self.client = client
 
         self.setWindowTitle("Добавление клиента")
-        self.resize(400, 300)
+        self.resize(460, 420)
 
         layout = QVBoxLayout(self)
 
         self.name_input = QLineEdit()
         self.phone_input = QLineEdit()
         self.address_input = QLineEdit()
-        self.email_input = QLineEdit()
+        self.comment_input = QTextEdit()
+        self.comment_input.setPlaceholderText("Особенности обращения, предпочтительный способ связи…")
+        self.comment_input.setMinimumHeight(90)
 
         if self.client:
+            self.setWindowTitle("Редактирование клиента")
             self.name_input.setText(self.client.full_name)
             self.phone_input.setText(self.client.phone)
-            self.address_input.setText(self.client.address)
-            self.email_input.setText(self.client.email)
+            self.address_input.setText(self.client.address or "")
+            self.comment_input.setPlainText(self.client.comment or "")
 
         layout.addWidget(QLabel("ФИО:"))
         layout.addWidget(self.name_input)
@@ -41,8 +45,8 @@ class AddClientDialog(QDialog):
         layout.addWidget(QLabel("Адрес:"))
         layout.addWidget(self.address_input)
 
-        layout.addWidget(QLabel("Email:"))
-        layout.addWidget(self.email_input)
+        layout.addWidget(QLabel("Описание клиента (до 500 символов):"))
+        layout.addWidget(self.comment_input)
 
         self.save_button = QPushButton("Сохранить")
         self.save_button.clicked.connect(self.save_client)
@@ -52,10 +56,14 @@ class AddClientDialog(QDialog):
         name = self.name_input.text().strip()
         phone = self.phone_input.text().strip()
         address = self.address_input.text().strip()
-        email = self.email_input.text().strip()
+        comment = self.comment_input.toPlainText().strip()
 
         if not name or not phone:
-            print("Заполните ФИО и Телефон!")
+            QMessageBox.warning(self, "Ошибка", "Заполните ФИО и телефон!")
+            return
+
+        if len(comment) > 500:
+            QMessageBox.warning(self, "Ошибка", "Описание должно содержать не более 500 символов.")
             return
 
         if self.client:
@@ -64,14 +72,14 @@ class AddClientDialog(QDialog):
                 full_name=name,
                 phone=phone,
                 address=address,
-                email=email
+                comment=comment
             )
         else:
             success = add_client(
                 full_name=name,
                 phone=phone,
                 address=address,
-                email=email
+                comment=comment
             )
 
         if success:
@@ -80,5 +88,5 @@ class AddClientDialog(QDialog):
             QMessageBox.warning(
                 self,
                 "Ошибка сохранения",
-                "Не удалось добавить клиента. Возможно, номер телефона уже существует."
+                "Не удалось сохранить клиента. Возможно, номер телефона уже существует."
             )

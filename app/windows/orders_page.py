@@ -19,7 +19,8 @@ from pathlib import Path
 from app.services.order_service import (
     get_all_orders,
     update_order_status,
-    assign_crew
+    assign_crew,
+    delete_order
 )
 from app.services.crew_service import get_all_crews
 from app.windows.order_dialog import OrderDialog, order_events
@@ -73,6 +74,7 @@ class OrdersPage(QWidget):
 
         self.edit_button = QPushButton("Редактировать заявку")
         self.history_button = QPushButton("История заявки")
+        self.delete_button = QPushButton("Удалить заявку")
 
         crew_layout = QHBoxLayout()
         crew_layout.addWidget(self.crew_combo)
@@ -151,7 +153,8 @@ class OrdersPage(QWidget):
         # Компактная панель действий: все прежние кнопки остаются.
         actions_layout = QHBoxLayout()
         for button in (self.add_button, self.edit_button,
-                       self.history_button, self.play_recording_button):
+                       self.history_button, self.play_recording_button,
+                       self.delete_button):
             actions_layout.addWidget(button)
         layout.addLayout(actions_layout)
         layout.addLayout(status_layout)
@@ -210,6 +213,7 @@ class OrdersPage(QWidget):
         )
 
         self.history_button.clicked.connect(self.open_order_history)
+        self.delete_button.clicked.connect(self.delete_selected_order)
 
         self.search_input.textChanged.connect(self.load_orders)
         self.status_filter.currentIndexChanged.connect(self.load_orders)
@@ -228,7 +232,7 @@ class OrdersPage(QWidget):
 
         row = self.table.currentRow()
 
-        if row == -1:
+        if row == -1 or not self.table.selectedItems():
             QMessageBox.warning(
                 self,
                 "Ошибка",
@@ -387,7 +391,7 @@ class OrdersPage(QWidget):
         if self.map_widget is None:
             return
         # Используем ID выделенной строки, а не порядковый номер.
-        selected = self.table.selectionModel().selectedRows(0)
+        selected = self.table.selectedItems()
         item = self.table.item(selected[0].row(), 0) if selected else None
         order_id = int(item.text()) if item is not None else None
         self.map_widget.select_order(order_id, focus=self.map_button.isChecked())
@@ -401,7 +405,6 @@ class OrdersPage(QWidget):
                 previous = self.table.blockSignals(True)
                 try:
                     self.table.setCurrentCell(row, 0)
-                    self.table.selectRow(row)
                     self.table.scrollToItem(item)
                 finally:
                     self.table.blockSignals(previous)
@@ -445,7 +448,7 @@ class OrdersPage(QWidget):
 
         row = self.table.currentRow()
 
-        if row == -1:
+        if row == -1 or not self.table.selectedItems():
             QMessageBox.warning(
                 self,
                 "Ошибка",
@@ -502,7 +505,6 @@ class OrdersPage(QWidget):
                 item = self.table.item(row, 0)
                 if item is not None and item.text() == str(order_id):
                     self.table.setCurrentCell(row, 0)
-                    self.table.selectRow(row)
                     self.table.scrollToItem(item)
                     break
 
@@ -510,7 +512,7 @@ class OrdersPage(QWidget):
 
         row = self.table.currentRow()
 
-        if row == -1:
+        if row == -1 or not self.table.selectedItems():
             QMessageBox.warning(
                 self,
                 "Ошибка",
@@ -557,7 +559,7 @@ class OrdersPage(QWidget):
 
         row = self.table.currentRow()
 
-        if row == -1:
+        if row == -1 or not self.table.selectedItems():
             QMessageBox.warning(
                 self,
                 "Ошибка",
@@ -579,10 +581,39 @@ class OrdersPage(QWidget):
     def open_order_history(self):
         row = self.table.currentRow()
 
-        if row == -1:
+        if row == -1 or not self.table.selectedItems():
             QMessageBox.warning(self, "Ошибка", "Выберите заявку!")
             return
 
         order_id = int(self.table.item(row, 0).text())
         dialog = OrderHistoryDialog(order_id=order_id, parent=self)
         dialog.exec()
+
+    def delete_selected_order(self):
+        row = self.table.currentRow()
+        item = self.table.item(row, 0) if row >= 0 else None
+        if item is None or not self.table.selectedItems():
+            QMessageBox.warning(self, "Ошибка", "Выберите заявку!")
+            return
+        order_id = int(item.text())
+        address = self.table.item(row, 4).text()
+        dialog = QMessageBox(self)
+        dialog.setIcon(QMessageBox.Icon.Warning)
+        dialog.setWindowTitle("Удаление заявки")
+        dialog.setTextFormat(Qt.TextFormat.PlainText)
+        dialog.setText(f"Удалить заявку № {order_id}?\n{address}\n\n"
+                       "История заявки и метка будут удалены. "
+                       "Клиент, звонок и аудиозапись сохранятся.")
+        dialog.setInformativeText("Отменить удаление после подтверждения нельзя.")
+        dialog.setStandardButtons(QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No)
+        dialog.button(QMessageBox.StandardButton.Yes).setText("Удалить")
+        dialog.button(QMessageBox.StandardButton.No).setText("Отмена")
+        dialog.setDefaultButton(QMessageBox.StandardButton.No)
+        dialog.setEscapeButton(QMessageBox.StandardButton.No)
+        if dialog.exec() != QMessageBox.StandardButton.Yes:
+            return
+        if not delete_order(order_id):
+            QMessageBox.warning(self, "Ошибка", "Не удалось удалить заявку.")
+            return
+        self.load_orders()  # Обновляет таблицу, счётчик, карту и удаляет устаревшие точки.
+        QMessageBox.information(self, "Успешно", "Заявка удалена.")

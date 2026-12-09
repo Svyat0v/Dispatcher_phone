@@ -16,6 +16,8 @@ from PySide6.QtWidgets import (
 
 from app.windows.address_completion import AddressCompletion
 from app.services.order_duplicate_service import address_key, find_active_duplicates
+from app.services.client_phone import phone_key
+from app.services.client_service import get_client_by_phone
 
 from app.services.order_service import (
     add_order,
@@ -157,11 +159,24 @@ class OrderDialog(QDialog):
             )
             return
 
-        QMessageBox.information(
-            self,
-            "Успешно",
-            "Заявка сохранена!"
-        )
+        message = "Заявка сохранена!"
+        if self.order_id is None:
+            if phone_key(phone) is None:
+                message += "\nКарточка клиента не создана: не указан корректный телефон."
+            else:
+                try:
+                    client = get_client_by_phone(phone)
+                except Exception as error:
+                    logging.getLogger(__name__).error(
+                        "Не удалось проверить карточку клиента (%s)", type(error).__name__
+                    )
+                    message += "\nПроверьте карточку клиента в разделе «Клиенты»."
+                else:
+                    if client is None:
+                        message += "\nКарточка клиента не создана: неоднозначный номер. Проверьте раздел «Клиенты»."
+                    else:
+                        message += "\nКарточка клиента доступна в разделе «Клиенты»."
+        QMessageBox.information(self, "Успешно", message)
 
         saved_id = self.order_id if self.order_id is not None else int(result)
         self.accept()

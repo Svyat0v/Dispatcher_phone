@@ -1,6 +1,7 @@
 from PySide6.QtWidgets import (
     QWidget,
     QVBoxLayout,
+    QHBoxLayout,
     QLabel,
     QPushButton,
     QTableWidget,
@@ -10,6 +11,9 @@ from PySide6.QtWidgets import (
     QAbstractItemView,
     QMessageBox
 )
+
+from PySide6.QtCore import QCollator, QLocale
+from functools import cmp_to_key
 
 from app.services.crew_service import get_all_crews, delete_crew
 from app.windows.crew_dialog import CrewDialog
@@ -38,14 +42,28 @@ class CrewsPage(QWidget):
         self.orders_button = QPushButton("Заявки исполнителя")
         self.orders_button.clicked.connect(self.open_crew_orders)
 
+        self._sort_by = "name"
+        self._collator = QCollator(QLocale("ru_RU"))
+        self._collator.setNumericMode(True)
+        sort_layout = QHBoxLayout()
+        self.sort_fio_button = QPushButton("По ФИО")
+        self.sort_position_button = QPushButton("По должности")
+        for button in (self.sort_fio_button, self.sort_position_button):
+            button.setCheckable(True)
+            button.setAutoExclusive(True)
+            sort_layout.addWidget(button)
+        self.sort_position_button.setChecked(True)
+        self.sort_fio_button.clicked.connect(lambda: self.set_sort("leader"))
+        self.sort_position_button.clicked.connect(lambda: self.set_sort("name"))
+
         self.table = QTableWidget()
 
         self.table.setColumnCount(5)
 
         self.table.setHorizontalHeaderLabels([
             "ID",
-            "Название",
-            "Ответственный",
+            "Должность",
+            "ФИО",
             "Телефон",
             "Статус"
         ])
@@ -64,13 +82,31 @@ class CrewsPage(QWidget):
         layout.addWidget(self.edit_button)
         layout.addWidget(self.delete_button)
         layout.addWidget(self.orders_button)
+        layout.addLayout(sort_layout)
         layout.addWidget(self.table)
 
+        self.load_crews()
+
+    def set_sort(self, field):
+        self._sort_by = field
         self.load_crews()
 
     def load_crews(self):
 
         crews = get_all_crews()
+        def compare(a, b):
+            first = self._collator.compare(
+                str(getattr(a, self._sort_by) or "").casefold(),
+                str(getattr(b, self._sort_by) or "").casefold())
+            if first:
+                return first
+            other = "leader" if self._sort_by == "name" else "name"
+            second = self._collator.compare(str(getattr(a, other) or "").casefold(),
+                                            str(getattr(b, other) or "").casefold())
+            return second or (a.id > b.id) - (a.id < b.id)
+        crews = sorted(crews, key=cmp_to_key(compare))
+        self.table.clearSelection()
+        self.table.setCurrentCell(-1, -1)
 
         self.table.setRowCount(len(crews))
 

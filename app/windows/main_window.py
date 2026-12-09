@@ -24,6 +24,8 @@ from app.windows.theme import apply_theme
 from app.windows.clients_page import ClientsPage
 from app.windows.calls_page import CallsPage
 from app.windows.orders_page import OrdersPage
+from app.windows.order_dialog import order_events
+from app.windows.table_copy import enable_table_copy
 from app.windows.crews_page import CrewsPage
 from app.windows.reports_page import ReportsPage
 from app.windows.incoming_call_dialog import IncomingCallDialog
@@ -137,6 +139,7 @@ class MainWindow(QMainWindow):
         # Чередование строк и основные действия на существующих страницах.
         for page in (self.clients_page, self.calls_page, self.orders_page,
                      self.crews_page, self.reports_page):
+            enable_table_copy(page.table)
             page.table.setAlternatingRowColors(True)
             page.table.verticalHeader().setDefaultSectionSize(34)
             page.table.verticalHeader().setVisible(False)
@@ -241,7 +244,13 @@ class MainWindow(QMainWindow):
             )
         )
 
+        order_events().saved.connect(self.refresh_client_after_order)
         QTimer.singleShot(0, self.backup_daily)
+
+    def refresh_client_after_order(self, _order_id):
+        index = self.pages.currentIndex()
+        if index in (0, 1):
+            self.refresh_current_page(index)
 
     def update_navigation(self, index):
         if 0 <= index < len(self.navigation_buttons):

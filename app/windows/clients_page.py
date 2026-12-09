@@ -20,6 +20,8 @@ from app.services.client_service import (
 
 from PySide6.QtWidgets import QPushButton, QAbstractItemView, QDialog
 from app.windows.add_client_dialog import AddClientDialog
+from app.windows.client_orders_dialog import ClientOrdersDialog
+from app.windows.table_copy import enable_table_copy
 
 
 class ClientsPage(QWidget):
@@ -44,7 +46,7 @@ class ClientsPage(QWidget):
             "ФИО",
             "Телефон",
             "Адрес",
-            "Email"
+            "Описание"
         ])
 
         self.table.horizontalHeader().setSectionResizeMode(
@@ -59,6 +61,8 @@ class ClientsPage(QWidget):
             QAbstractItemView.SelectionMode.SingleSelection
             )
 
+        self.table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+
         # Кнопка редактирования клиента
         self.edit_button = QPushButton("Редактирование клиента")
         layout.addWidget(self.edit_button)
@@ -68,6 +72,12 @@ class ClientsPage(QWidget):
         self.delete_button = QPushButton("Удалить клиента")
         layout.addWidget(self.delete_button)
         self.delete_button.clicked.connect(self.delete_selected_client)
+
+        self.history_button = QPushButton("История заявок")
+        layout.addWidget(self.history_button)
+        self.history_button.clicked.connect(self.open_order_history)
+
+        enable_table_copy(self.table)
 
         # Поиск клиентов 
         self.search_input = QLineEdit()
@@ -83,6 +93,8 @@ class ClientsPage(QWidget):
     def load_clients(self):
         clients = get_all_clients()
 
+        self.table.clearSelection()
+        self.table.setCurrentCell(-1, -1)
         self.table.setRowCount(len(clients))
 
         for row, client in enumerate(clients):
@@ -103,8 +115,10 @@ class ClientsPage(QWidget):
             )
 
             self.table.setItem(
-                row, 4, QTableWidgetItem(client.email or "")
+                row, 4, QTableWidgetItem(client.comment or "")
             )
+
+        self.search_clients(self.search_input.text())
 
     def open_add_dialog(self):
         dialog = AddClientDialog(self)
@@ -116,8 +130,8 @@ class ClientsPage(QWidget):
 
         row = self.table.currentRow()
 
-        if row == -1:
-            print("Выберите клиента!")
+        if row == -1 or self.table.isRowHidden(row) or not self.table.selectedItems():
+            QMessageBox.warning(self, "Ошибка", "Выберите клиента!")
             return
 
         client_id = int(self.table.item(row, 0).text())
@@ -134,7 +148,7 @@ class ClientsPage(QWidget):
 
         row = self.table.currentRow()
 
-        if row == -1:
+        if row == -1 or self.table.isRowHidden(row) or not self.table.selectedItems():
             QMessageBox.warning(
                 self,
                 "Ошибка",
@@ -181,4 +195,11 @@ class ClientsPage(QWidget):
             found = text in name or text in phone
 
             self.table.setRowHidden(row, not found)
-    
+
+    def open_order_history(self):
+        row = self.table.currentRow()
+        if row < 0 or self.table.isRowHidden(row) or not self.table.selectedItems():
+            QMessageBox.warning(self, "Ошибка", "Выберите клиента!")
+            return
+        client_id = int(self.table.item(row, 0).text())
+        ClientOrdersDialog(client_id=client_id, parent=self).exec()
