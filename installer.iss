@@ -1,5 +1,5 @@
 #define MyAppName "Dispatcher Phone"
-#define MyAppVersion "1.0.0"
+#define MyAppVersion "1.2.2"
 #define MyAppExeName "DispatcherPhone.exe"
 
 [Setup]
@@ -15,7 +15,7 @@ PrivilegesRequired=lowest
 DisableProgramGroupPage=yes
 
 OutputDir=installer
-OutputBaseFilename=DispatcherPhone_Setup_v1.0.1
+OutputBaseFilename=DispatcherPhone_Setup_v1.2.2
 
 SetupIconFile=assets\dispatcher.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}

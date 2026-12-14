@@ -43,3 +43,5 @@ dist/
 .pytest_cache/
 
 installer/
+
+.env
