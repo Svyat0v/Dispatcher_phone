@@ -13,7 +13,8 @@ from PySide6.QtWidgets import (
     QInputDialog,
     QLineEdit,
     QMessageBox,
-    QDialog
+    QDialog,
+    QMenu
 )
 from PySide6.QtCore import QTimer
 from app.services.backup_service import create_backup
@@ -95,7 +96,17 @@ class MainWindow(QMainWindow):
 
         self.settings_button = QPushButton("Настройки")
         sidebar.addWidget(self.settings_button)
-        self.settings_button.clicked.connect(self.open_settings)
+        settings_menu = QMenu(self.settings_button)
+        settings_menu.addAction("Телефония / Asterisk", self.open_settings)
+        settings_menu.addAction("Интеграция MAX", self.open_max_settings)
+        self.settings_button.setMenu(settings_menu)
+
+        self.max_worker = None
+        self._closing_for_max = False
+        self.max_status = QLabel("MAX: не запущен")
+        self.max_status.setObjectName("telephonyStatus")
+        self.max_status.setWordWrap(True)
+        sidebar.addWidget(self.max_status)
 
         sidebar.addStretch()
 
@@ -246,6 +257,7 @@ class MainWindow(QMainWindow):
 
         order_events().saved.connect(self.refresh_client_after_order)
         QTimer.singleShot(0, self.backup_daily)
+        QTimer.singleShot(0, self.start_max)
 
     def refresh_client_after_order(self, _order_id):
         index = self.pages.currentIndex()
@@ -271,6 +283,44 @@ class MainWindow(QMainWindow):
             self.settings_valid = True
             self.ssh_password = None
             logger.info("Настройки подключения сохранены")
+
+    def open_max_settings(self):
+        from app.windows.max_settings_dialog import MaxSettingsDialog
+        dialog = MaxSettingsDialog(self)
+        dialog.exec()
+
+    def start_max(self):
+        if self.max_worker is not None or self._closing_for_max:
+            return
+        try:
+            from app.integrations.max_bot.config import active_settings
+            from app.integrations.max_bot.worker import MaxWorker
+            settings = active_settings()
+            if not settings.token:
+                self.max_status.setText("MAX: укажите токен в настройках")
+                return
+            if not settings.auto_start:
+                self.max_status.setText("MAX: автозапуск отключён")
+                return
+            self.max_worker = MaxWorker(settings, self)
+            self.max_worker.status.connect(self.on_max_status)
+            self.max_worker.finished.connect(self.on_max_finished)
+            self.max_worker.start()
+        except Exception as error:
+            logger.warning("Ошибка запуска MAX (%s)", type(error).__name__)
+            self.max_status.setText("MAX: проверьте настройки")
+
+    def on_max_status(self, status):
+        if not self._closing_for_max:
+            self.max_status.setText(f"MAX: {status}")
+
+    def on_max_finished(self):
+        if self.max_worker is not None:
+            self.max_worker.deleteLater()
+            self.max_worker = None
+        if self._closing_for_max:
+            self._closing_for_max = False
+            QTimer.singleShot(0, self.close)
 
     def backup_daily(self):
         try:
@@ -617,6 +667,18 @@ class MainWindow(QMainWindow):
             self.telephony_status.setText(
                 "Дождитесь загрузки записей"
             )
+            event.ignore()
+            return
+
+        if getattr(self.orders_page, "_max_worker", None) is not None:
+            self.max_status.setText("MAX: дождитесь окончания отправки заявки")
+            event.ignore()
+            return
+
+        if self.max_worker is not None:
+            self._closing_for_max = True
+            self.max_status.setText("MAX: завершение работы…")
+            self.max_worker.stop()
             event.ignore()
             return
 

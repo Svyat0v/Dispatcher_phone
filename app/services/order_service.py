@@ -1,4 +1,8 @@
 import logging
+import hashlib
+from datetime import datetime
+
+import requests
 
 logger = logging.getLogger(__name__)
 
@@ -100,6 +104,8 @@ def update_order_status(order_id, new_status):
     session = SessionLocal()
 
     try:
+        session.execute(text("BEGIN IMMEDIATE"))
+
         order = session.query(Order).filter(
             Order.id == order_id
         ).first()
@@ -160,6 +166,8 @@ def assign_crew(order_id, crew_id):
     session = SessionLocal()
 
     try:
+        session.execute(text("BEGIN IMMEDIATE"))
+
         order = session.query(Order).filter(
             Order.id == order_id
         ).first()
@@ -253,6 +261,8 @@ def update_order(
     session = SessionLocal()
 
     try:
+        session.execute(text("BEGIN IMMEDIATE"))
+
         order = session.query(Order).filter(
             Order.id == order_id
         ).first()
@@ -313,3 +323,251 @@ def delete_order(order_id):
             session.rollback()
             logger.error("Ошибка удаления заявки (%s)", type(error).__name__)
             return False
+
+
+# --- MAX: отправка заявки (без изменения её рабочего статуса) ---
+
+def max_order_message(order):
+    # ФИО, телефон заявителя и записи звонков намеренно не передаются.
+    return (
+        f"Заявка №{order.id}\n"
+        f"Приоритет: {order.priority or 'Обычная'}\n"
+        f"Адрес: {order.address}\n"
+        f"Описание: {order.description}"
+    )
+
+
+def max_order_snapshot(order, user_id):
+    payload = f"{order.crew_id}\0{max_order_message(order)}"
+    return (order.crew_id, user_id, hashlib.sha256(payload.encode("utf-8")).hexdigest())
+
+
+def max_order_status(order, user_id):
+    state = order.max_send_state
+    if state == "sent":
+        if (order.max_recipient_id != user_id or
+                order.max_payload_hash != max_order_snapshot(order, user_id)[2]):
+            return "Отправлена ранее*"
+        if order.max_accepted_at is not None:
+            return {"В работе": "В работе", "Выполнена": "Выполнена",
+                    "Отменена": "Отменена"}.get(order.status, "Принята")
+        return "Отправлена"
+    return {
+        None: "Не отправлена",
+        "sending": "Отправляется",
+        "failed": "Ошибка отправки",
+        "unknown": "Не подтверждена",
+    }.get(state, "Не подтверждена")
+
+
+def _finish_max_send(order_id, state, message_id=None):
+    with SessionLocal() as session:
+        session.execute(text("BEGIN IMMEDIATE"))
+        order = session.get(Order, order_id)
+        if order is None or order.max_send_state != "sending":
+            raise RuntimeError("Резервирование отправки потеряно")
+        order.max_send_state = state
+        order.max_message_id = message_id
+        order.max_sent_at = datetime.now() if state == "sent" else None
+        label = {"sent": "Отправлена", "failed": "Ошибка отправки",
+                 "unknown": "Результат не подтверждён"}[state]
+        add_order_history(session, order_id, "Отправка в MAX", new_value=label)
+        session.commit()
+
+
+def send_order_to_max(order_id, expected_snapshot=None, client=None):
+    """Returns (success, safe_message). One successful submission per order.
+
+    Reserve in SQLite before HTTP; never hold a DB write lock over the network.
+    Ambiguous outcomes are not retried. The migration installs write guards.
+    """
+    if client is None:
+        try:
+            from app.integrations.max_bot.client import MaxClient
+            client = MaxClient()
+        except ValueError:
+            return False, "Токен MAX не указан или некорректен."
+        except Exception as error:
+            logger.error("Ошибка инициализации MAX (%s)", type(error).__name__)
+            return False, "Не удалось инициализировать MAX."
+
+    try:
+        with SessionLocal() as session:
+            session.execute(text("BEGIN IMMEDIATE"))
+            guards = session.execute(text("""
+                SELECT COUNT(*) FROM sqlite_master WHERE type = 'trigger'
+                AND name IN ('max_order_busy_update', 'max_order_busy_delete',
+                             'max_crew_busy_update', 'max_crew_busy_delete')
+            """)).scalar_one()
+            if guards != 4:
+                return False, "Сначала выполните миграцию migrate_max_orders.py."
+            order = session.get(Order, order_id)
+            if order is None:
+                return False, "Заявка не найдена."
+            if order.max_send_state not in (None, "failed"):
+                return False, "Повторная отправка запрещена: проверьте статус MAX."
+            if order.status not in ("Новая", "В работе"):
+                return False, "Закрытую заявку отправлять нельзя."
+            crew = session.get(Crew, order.crew_id) if order.crew_id is not None else None
+            if crew is None:
+                return False, "Сначала назначьте исполнителя."
+            user_id = crew.max_user_id
+            if type(user_id) is not int or not 0 < user_id <= 2**63 - 1:
+                return False, "Исполнитель не привязан к MAX."
+            snapshot = max_order_snapshot(order, user_id)
+            if expected_snapshot is not None and tuple(expected_snapshot) != snapshot:
+                return False, "Данные заявки или привязка изменились. Обновите таблицу."
+            message_body = max_order_card(order)
+            message = message_body["text"]
+            if len(message.encode("utf-16-le")) // 2 > 4000:
+                return False, "Сообщение слишком длинное для MAX."
+            order.max_send_state = "sending"
+            order.max_recipient_id = user_id
+            order.max_payload_hash = snapshot[2]
+            order.max_message_id = None
+            order.max_sent_at = None
+            order.max_accepted_at = None
+            session.commit()
+    except Exception as error:
+        logger.error("Ошибка резервирования MAX (%s)", type(error).__name__)
+        return False, "Не удалось подготовить отправку. Проверьте базу и миграцию."
+
+    state = "unknown"
+    mid = None
+    detail = "Ответ MAX не подтверждён. Не повторяйте отправку до проверки чата."
+    try:
+        response = client.send_message(user_id, message, attachments=message_body["attachments"])
+        if isinstance(response, dict) and response.get("success") is not False:
+            result = response.get("message") or {}
+            body = result.get("body") or {}
+            recipient = result.get("recipient") or {}
+            candidate = body.get("mid")
+            if (isinstance(candidate, str) and candidate.strip() and
+                    recipient.get("chat_type") == "dialog" and
+                    recipient.get("user_id") == user_id):
+                state, mid = "sent", candidate
+                detail = "MAX подтвердил создание сообщения. Заявка отправлена."
+    except requests.HTTPError as error:
+        code = error.response.status_code if error.response is not None else None
+        if code in (400, 401, 403, 404, 405, 429):
+            state = "failed"
+            detail = f"MAX отклонил запрос (HTTP {code}). Устраните причину и повторите вручную."
+        else:
+            logger.warning("Неопределённый HTTP-ответ MAX: %s", code)
+    except Exception as error:
+        logger.warning("Отправка MAX не подтверждена (%s)", type(error).__name__)
+
+    try:
+        _finish_max_send(order_id, state, mid)
+    except Exception as error:
+        logger.error("Ошибка сохранения результата MAX (%s)", type(error).__name__)
+        return False, "Не удалось сохранить результат MAX. Не повторяйте отправку; сообщите администратору."
+    return state == "sent", detail
+
+
+# --- MAX: обратная связь исполнителя ---
+
+def max_order_card(order, notice=None):
+    """The payload hash still refers to max_order_message, not this changing card."""
+    action = None
+    if order.status == "Выполнена":
+        label = "Выполнена"
+    elif order.status == "Отменена":
+        label = "Отменена"
+    elif order.max_accepted_at is None:
+        label = "Ожидает принятия"
+        action = ("accept", "Принять заявку")
+    elif order.status == "В работе":
+        label = "В работе"
+        action = ("finish", "Завершить заявку")
+    else:
+        label = "Принята"
+        action = ("start", "Начать выполнение")
+    attachments = []
+    if action:
+        attachments = [{"type": "inline_keyboard", "payload": {"buttons": [[{
+            "type": "callback", "text": action[1],
+            "payload": f"order:{order.id}:{action[0]}"
+        }]]}}]
+    message = max_order_message(order) + f"\n\nСтатус: {label}"
+    if notice:
+        message += "\n" + notice
+    return {"text": message, "attachments": attachments, "notify": False}
+
+
+def _max_order_is_current(session, order, user_id, message_id):
+    if (type(user_id) is not int or not 0 < user_id <= 2**63 - 1 or
+            order is None or order.max_send_state != "sent" or
+            not isinstance(message_id, str) or not message_id or
+            order.max_message_id != message_id or order.max_recipient_id != user_id):
+        return False
+    crew = session.get(Crew, order.crew_id) if order.crew_id is not None else None
+    return (crew is not None and crew.max_user_id == user_id and
+            order.max_payload_hash == max_order_snapshot(order, user_id)[2])
+
+
+def apply_max_order_action(order_id, user_id, message_id, action):
+    """Return (result code, updated message or None). DB is authoritative.
+
+    All permission checks, state transition and audit entries share one SQLite
+    write transaction. Repeated callbacks do not create repeated history.
+    """
+    if (type(order_id) is not int or not 0 < order_id <= 2**63 - 1 or
+            type(user_id) is not int or not 0 < user_id <= 2**63 - 1 or
+            action not in ("accept", "start", "finish")):
+        return "denied", None
+    try:
+        with SessionLocal() as session:
+            session.execute(text("BEGIN IMMEDIATE"))
+            order = session.get(Order, order_id)
+            if not _max_order_is_current(session, order, user_id, message_id):
+                return "denied", None
+            if order.status in ("Выполнена", "Отменена"):
+                return "closed", max_order_card(order)
+            if order.status not in ("Новая", "В работе"):
+                return "denied", None
+            result = "unchanged"
+            if action == "accept" and order.max_accepted_at is None:
+                order.max_accepted_at = datetime.now()
+                add_order_history(session, order.id, "Принятие заявки в MAX", new_value="Принята")
+                result = "accepted"
+            elif action == "start" and order.max_accepted_at is not None and order.status == "Новая":
+                busy = session.query(Order.id).filter(
+                    Order.crew_id == order.crew_id, Order.status == "В работе", Order.id != order.id
+                ).first()
+                if busy:
+                    return "busy", max_order_card(order, "Сначала завершите другую активную заявку.")
+                add_order_history(session, order.id, "Изменение статуса через MAX", order.status, "В работе")
+                order.status = "В работе"
+                result = "started"
+            elif action == "finish" and order.max_accepted_at is not None and order.status == "В работе":
+                add_order_history(session, order.id, "Изменение статуса через MAX", order.status, "Выполнена")
+                order.status = "Выполнена"
+                result = "finished"
+            # Render current stage even for stale clicks, so a failed API answer can be repaired.
+            card = max_order_card(order)
+            session.commit()
+            return result, card
+    except Exception as error:
+        logger.error("Ошибка обработки статуса MAX (%s)", type(error).__name__)
+        return "error", None
+
+
+def restore_max_order_buttons(order_id, client=None):
+    """Edit an already sent, unchanged order. No new message or DB mutation."""
+    try:
+        with SessionLocal() as session:
+            order = session.get(Order, order_id)
+            if (order is None or order.status not in ("Новая", "В работе") or
+                    not _max_order_is_current(session, order, order.max_recipient_id, order.max_message_id)):
+                return False, "Нет актуального отправленного сообщения для открытой заявки."
+            mid = order.max_message_id
+            card = max_order_card(order)
+        if client is None:
+            from app.integrations.max_bot.client import MaxClient
+            client = MaxClient()
+        client.edit_message(mid, card["text"], card["attachments"])
+        return True, "Кнопки обновлены в существующем сообщении MAX."
+    except Exception as error:
+        logger.warning("Не удалось обновить кнопки MAX (%s)", type(error).__name__)
+        return False, "MAX не подтвердил изменение сообщения. Проверьте чат. Новое сообщение не отправлялось."
